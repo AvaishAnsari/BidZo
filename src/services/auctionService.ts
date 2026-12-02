@@ -6,25 +6,55 @@
  */
 
 import type { Auction } from '../types';
-import { getAuthHeaders, getValidAuthHeaders, clearAuthSession, API_BASE_URL } from './api';
+import { authFetch, API_BASE_URL } from './api';
 
 export interface BidRecord {
   id: number;
   amount: number;
   created_at: string;
   user_email: string;
+  bidder_id?: number;
 }
 
 // Helper to handle response checks cleanly
 async function handleResponse(response: Response) {
   if (!response.ok) {
-    if (response.status === 401) {
-      clearAuthSession();
-    }
     const errorText = await response.text();
     throw new Error(errorText || `Network response error: ${response.status}`);
   }
   return response.json();
+}
+
+function mapAuctionItem(item: any): Auction {
+  return {
+    id: item.id,
+    title: item.title,
+    description: item.description,
+    image_url: item.image_url || '',
+    start_price: Number(item.starting_price),
+    current_price: Number(item.current_highest_bid > 0 ? item.current_highest_bid : item.starting_price),
+    min_increment: 0,
+    start_time: item.created_at || new Date().toISOString(),
+    end_time: item.end_time,
+    status: item.status === 'active' ? 'live' : item.status === 'completed' ? 'ended' : (item.status || 'live'),
+    created_at: item.created_at || new Date().toISOString(),
+    seller_id: item.seller ? (typeof item.seller === 'object' ? item.seller.id : item.seller) : 0,
+    category: item.category || 'General',
+    bid_count: item.bids ? item.bids.length : 0,
+    moderation_status: item.moderation_status,
+    seller_name: item.seller_name || '',
+    images: item.images || (item.image_url ? [item.image_url] : []),
+  } as Auction;
+}
+
+function mapBidItem(b: any): BidRecord {
+  return {
+    id: b.id,
+    amount: Number(b.amount),
+    created_at: b.timestamp || b.created_at || new Date().toISOString(),
+    user_email: b.bidder_name || b.bidder_username || b.bidder?.email || b.bidder?.username || 'Anonymous',
+    bidder_id: typeof b.bidder === 'number' ? b.bidder : b.bidder?.id,
+  };
 }
 
 // ── Django API Mappings & Queries ───────────────────────────────────────────
@@ -34,40 +64,9 @@ async function handleResponse(response: Response) {
  */
 export async function fetchAuctions(): Promise<Auction[]> {
   try {
-    const headers = await getValidAuthHeaders();
-    let response = await fetch(`${API_BASE_URL}/auctions/`, {
-      headers,
-    });
-
-    // If 401 unauthorized (stale or expired token), clear session and retry unauthenticated
-    if (response.status === 401 && headers['Authorization']) {
-      clearAuthSession();
-      response = await fetch(`${API_BASE_URL}/auctions/`, {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
+    const response = await authFetch(`${API_BASE_URL}/auctions/`, {}, { optionalAuth: true });
     const data = await handleResponse(response);
-
-    return data.map((item: any) => ({
-      id: item.id,
-      title: item.title,
-      description: item.description,
-      image_url: item.image_url || '',
-      start_price: Number(item.starting_price),
-      current_price: Number(item.current_highest_bid > 0 ? item.current_highest_bid : item.starting_price),
-      min_increment: 0,
-      start_time: item.created_at || new Date().toISOString(),
-      end_time: item.end_time,
-      status: item.status === 'active' ? 'live' : item.status === 'completed' ? 'ended' : (item.status || 'live'),
-      created_at: item.created_at || new Date().toISOString(),
-      seller_id: item.seller ? (typeof item.seller === 'object' ? item.seller.id : item.seller) : 0,
-      category: item.category || 'General',
-      bid_count: item.bids ? item.bids.length : 0,
-      moderation_status: item.moderation_status,
-      seller_name: item.seller_name || '',
-      images: item.images || (item.image_url ? [item.image_url] : []),
-    })) as Auction[];
+    return (Array.isArray(data) ? data : []).map(mapAuctionItem);
   } catch (error: any) {
     console.error('[auctionService] fetchAuctions error:', error.message);
     throw error;
@@ -83,15 +82,8 @@ export async function uploadAuctionImages(files: File[]): Promise<string[]> {
     formData.append('images', file);
   });
 
-  const token = localStorage.getItem('access_token');
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${API_BASE_URL}/upload/`, {
+  const response = await authFetch(`${API_BASE_URL}/upload/`, {
     method: 'POST',
-    headers,
     body: formData,
   });
 
@@ -124,9 +116,8 @@ export async function createAuctionAPI(payload: {
   images?: string[];
 }): Promise<any> {
   try {
-    const response = await fetch(`${API_BASE_URL}/auctions/`, {
+    const response = await authFetch(`${API_BASE_URL}/auctions/`, {
       method: 'POST',
-      headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
 
@@ -158,39 +149,9 @@ export async function createAuctionAPI(payload: {
  */
 export async function fetchAuction(id: string | number): Promise<Auction> {
   try {
-    const headers = await getValidAuthHeaders();
-    let response = await fetch(`${API_BASE_URL}/auctions/${id}/`, {
-      headers,
-    });
-
-    if (response.status === 401 && headers['Authorization']) {
-      clearAuthSession();
-      response = await fetch(`${API_BASE_URL}/auctions/${id}/`, {
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }
-
+    const response = await authFetch(`${API_BASE_URL}/auctions/${id}/`, {}, { optionalAuth: true });
     const item = await handleResponse(response);
-
-    return {
-      id: item.id,
-      title: item.title,
-      description: item.description,
-      image_url: item.image_url || '',
-      start_price: Number(item.starting_price),
-      current_price: Number(item.current_highest_bid > 0 ? item.current_highest_bid : item.starting_price),
-      min_increment: 0,
-      start_time: item.created_at || new Date().toISOString(),
-      end_time: item.end_time,
-      status: item.status === 'active' ? 'live' : item.status === 'completed' ? 'ended' : (item.status || 'live'),
-      created_at: item.created_at || new Date().toISOString(),
-      seller_id: item.seller ? (typeof item.seller === 'object' ? item.seller.id : item.seller) : 0,
-      category: item.category || 'General',
-      bid_count: item.bids ? item.bids.length : 0,
-      moderation_status: item.moderation_status,
-      seller_name: item.seller_name || '',
-      images: item.images || (item.image_url ? [item.image_url] : []),
-    } as Auction;
+    return mapAuctionItem(item);
   } catch (error: any) {
     console.error('[auctionService] fetchAuction error:', error.message);
     throw error;
@@ -202,15 +163,9 @@ export async function fetchAuction(id: string | number): Promise<Auction> {
  */
 export async function fetchBids(auctionId: string | number): Promise<BidRecord[]> {
   try {
-    const response = await fetch(`${API_BASE_URL}/auctions/${auctionId}/bids/`);
+    const response = await authFetch(`${API_BASE_URL}/auctions/${auctionId}/bids/`);
     const data = await handleResponse(response);
-
-    return (Array.isArray(data) ? data : []).slice(0, 10).map((b: any) => ({
-      id: b.id,
-      amount: Number(b.amount),
-      created_at: b.timestamp || b.created_at || new Date().toISOString(),
-      user_email: b.bidder_username || b.bidder?.email || b.bidder?.username || 'Anonymous',
-    }));
+    return (Array.isArray(data) ? data : []).slice(0, 10).map(mapBidItem);
   } catch (error: any) {
     console.error('[auctionService] fetchBids error:', error.message);
     return [];
@@ -222,35 +177,12 @@ export async function fetchBids(auctionId: string | number): Promise<BidRecord[]
  */
 export async function fetchAllBids(auctionId: string | number): Promise<BidRecord[]> {
   try {
-    const response = await fetch(`${API_BASE_URL}/auctions/${auctionId}/bids/`);
+    const response = await authFetch(`${API_BASE_URL}/auctions/${auctionId}/bids/`);
     const data = await handleResponse(response);
-
-    return (Array.isArray(data) ? data : []).map((b: any) => ({
-      id: b.id,
-      amount: Number(b.amount),
-      created_at: b.timestamp || b.created_at || new Date().toISOString(),
-      user_email: b.bidder_username || b.bidder?.email || b.bidder?.username || 'Anonymous',
-    }));
+    return (Array.isArray(data) ? data : []).map(mapBidItem);
   } catch (error: any) {
     console.error('[auctionService] fetchAllBids error:', error.message);
     return [];
-  }
-}
-
-/**
- * Mark an auction as 'ended'.
- */
-export async function markAuctionEnded(auctionId: string | number): Promise<void> {
-  try {
-    const response = await fetch(`${API_BASE_URL}/auctions/${auctionId}/`, {
-      method: 'PATCH',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ status: 'completed' }),
-    });
-    await handleResponse(response);
-  } catch (error: any) {
-    console.error('[auctionService] markAuctionEnded error:', error.message);
-    throw error;
   }
 }
 
@@ -263,16 +195,13 @@ export async function fetchLiveAuctions(): Promise<Auction[]> {
 }
 
 /**
- * Triggers backend winner settlement logic.
+ * Refreshes auction status from backend when countdown completes.
+ * Backend derives ended state dynamically via AuctionItem.get_current_status().
  */
 export async function closeAuctionRPC(auctionId: number): Promise<{ success: boolean; message?: string }> {
   try {
-    const response = await fetch(`${API_BASE_URL}/auctions/${auctionId}/close/`, {
-      method: 'POST',
-      headers: getAuthHeaders(),
-    });
-    await handleResponse(response);
-    return { success: true, message: 'Auction closed securely' };
+    await fetchAuction(auctionId);
+    return { success: true, message: 'Auction status synced' };
   } catch (err: any) {
     return { success: false, message: err.message || 'Unknown network error' };
   }

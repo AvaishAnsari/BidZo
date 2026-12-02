@@ -37,7 +37,13 @@ export interface AuthContextType {
   refreshUser: () => void;
 }
 
-import { API_BASE_URL, isTokenExpired, getValidAccessToken, clearAuthSession } from '../services/api';
+import {
+  API_BASE_URL,
+  AUTH_SESSION_EXPIRED_EVENT,
+  authFetch,
+  clearStoredAuthSession,
+  getValidAccessToken,
+} from '../services/api';
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
@@ -50,26 +56,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const storedUser = localStorage.getItem('user');
     const token = localStorage.getItem('access_token');
     if (storedUser && token) {
-      if (isTokenExpired(token)) {
-        const refreshToken = localStorage.getItem('refresh_token');
-        if (refreshToken && !isTokenExpired(refreshToken)) {
-          // Token expired but refresh token is available - refresh in background
-          getValidAccessToken().then((newToken) => {
-            if (!newToken) {
-              setUser(null);
-              setRole(null);
-            }
-          });
-        } else {
-          // Both are expired - clear zombie session
-          clearAuthSession();
-          setUser(null);
-          setRole(null);
-          setIsLoading(false);
-          return;
-        }
-      }
-
       try {
         const parsedUser = JSON.parse(storedUser);
         setUser(parsedUser);
@@ -87,27 +73,59 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   useEffect(() => {
-    refreshUser();
-    const handleLogout = () => {
+    let active = true;
+
+    const restoreSession = async () => {
+      const storedUser = localStorage.getItem('user');
+      const rawToken = localStorage.getItem('access_token');
+
+      if (!storedUser || !rawToken) {
+        if (active) {
+          setUser(null);
+          setRole(null);
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      // Ensure access_token is still valid or refreshed via refresh_token
+      const validToken = await getValidAccessToken();
+      if (!active) return;
+
+      if (!validToken) {
+        clearStoredAuthSession();
+        setUser(null);
+        setRole(null);
+        setIsLoading(false);
+        return;
+      }
+
+      refreshUser();
+    };
+
+    restoreSession();
+
+    const handleSessionExpired = () => {
       setUser(null);
       setRole(null);
+      setIsLoading(false);
     };
-    window.addEventListener('bidzo:auth:logout', handleLogout);
-    return () => window.removeEventListener('bidzo:auth:logout', handleLogout);
+
+    window.addEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => {
+      active = false;
+      window.removeEventListener(AUTH_SESSION_EXPIRED_EVENT, handleSessionExpired);
+    };
   }, [refreshUser]);
 
   const updateRole = useCallback(
     async (newRole: UserRole): Promise<{ error: string | null }> => {
       try {
-        const token = localStorage.getItem('access_token');
+        const token = await getValidAccessToken();
         if (!token) return { error: 'Not authenticated' };
 
-        const response = await fetch(`${API_BASE_URL}/users/role/`, {
+        const response = await authFetch(`${API_BASE_URL}/users/role/`, {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}`
-          },
           body: JSON.stringify({ role: newRole }),
         });
 
@@ -179,7 +197,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const signOut = useCallback(async () => {
-    clearAuthSession();
+    localStorage.removeItem('user');
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('isAuthenticated');
     setUser(null);
     setRole(null);
   }, []);

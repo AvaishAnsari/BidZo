@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useForm } from 'react-hook-form';
 import { createAuctionAPI, uploadAuctionImages } from '../services/auctionService';
+import { getValidAccessToken } from '../services/api';
 import {
   Loader2,
   Sparkles,
@@ -204,7 +205,7 @@ export const CreateAuction = () => {
       return;
     }
 
-    const token = localStorage.getItem('access_token');
+    const token = await getValidAccessToken();
     if (!token) {
       toast.error('Session expired. Please log in again to create an auction.');
       navigate('/login');

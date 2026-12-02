@@ -13,6 +13,8 @@ interface AuctionCardProps {
 }
 
 const AuctionCardStatus: React.FC<{ endTime: string; status: string; startTime: string; moderationStatus?: string }> = ({ endTime, status, startTime, moderationStatus }) => {
+  const { timeLeft, isEnded: countdownEnded } = useCountdown(endTime);
+
   if (moderationStatus === 'PENDING_REVIEW') {
     return (
       <div className="absolute top-3 right-3 flex items-center gap-1.5 bg-amber-500/15 text-amber-400 font-bold text-[11px] px-3 py-1.5 rounded-full backdrop-blur-md shadow-sm border border-amber-500/30">
@@ -31,7 +33,6 @@ const AuctionCardStatus: React.FC<{ endTime: string; status: string; startTime: 
     );
   }
 
-  const { timeLeft, isEnded: countdownEnded } = useCountdown(endTime);
   const isEnded = countdownEnded || status === 'ended';
   const isUpcoming = !isEnded && (new Date(startTime) > new Date() || status === 'upcoming');
 
@@ -62,6 +63,8 @@ const AuctionCardStatus: React.FC<{ endTime: string; status: string; startTime: 
 };
 
 const AuctionCardAction: React.FC<{ auction: Auction; isOwnAuction: boolean }> = ({ auction, isOwnAuction }) => {
+  const { isEnded: countdownEnded } = useCountdown(auction.end_time);
+
   if (auction.moderation_status === 'PENDING_REVIEW') {
     return (
       <Link
@@ -72,8 +75,6 @@ const AuctionCardAction: React.FC<{ auction: Auction; isOwnAuction: boolean }> =
       </Link>
     );
   }
-
-  const { isEnded: countdownEnded } = useCountdown(auction.end_time);
 
   const isEnded = countdownEnded || auction.status === 'ended';
 

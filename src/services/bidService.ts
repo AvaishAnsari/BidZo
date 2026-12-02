@@ -5,7 +5,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { getAuthHeaders, API_BASE_URL } from './api';
+import { authFetch, API_BASE_URL } from './api';
 
 export interface PlaceBidParams {
   auctionId: string | number;
@@ -62,9 +62,8 @@ export async function placeBidRPC(
       body.recaptcha_token = auctionIdOrParams.recaptchaToken;
     }
 
-    const response = await fetch(`${API_BASE_URL}/auctions/${auctionId}/bids/`, {
+    const response = await authFetch(`${API_BASE_URL}/auctions/${auctionId}/bids/`, {
       method: 'POST',
-      headers: getAuthHeaders(),
       body: JSON.stringify(body),
     });
 

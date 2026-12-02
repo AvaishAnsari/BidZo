@@ -12,9 +12,18 @@ interface BidHistoryModalProps {
   onClose: () => void;
   auctionId: string;
   currentUserEmail?: string;
+  currentUserUsername?: string;
+  currentUserId?: number;
 }
 
-export const BidHistoryModal: React.FC<BidHistoryModalProps> = ({ isOpen, onClose, auctionId, currentUserEmail }) => {
+export const BidHistoryModal: React.FC<BidHistoryModalProps> = ({
+  isOpen,
+  onClose,
+  auctionId,
+  currentUserEmail,
+  currentUserUsername,
+  currentUserId,
+}) => {
   const [bids, setBids] = useState<BidRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -139,7 +148,10 @@ export const BidHistoryModal: React.FC<BidHistoryModalProps> = ({ isOpen, onClos
               </div>
             ) : (
               bids.map((bid, i) => {
-                const isMe = currentUserEmail === bid.user_email;
+                const isMe =
+                  (bid.bidder_id != null && currentUserId != null && Number(bid.bidder_id) === Number(currentUserId)) ||
+                  (!!currentUserEmail && bid.user_email === currentUserEmail) ||
+                  (!!currentUserUsername && bid.user_email === currentUserUsername);
                 const isHighest = i === 0;
                 
                 return (

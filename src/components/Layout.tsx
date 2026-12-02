@@ -96,6 +96,13 @@ export const Layout = () => {
 
   const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
   const [showNotifDropdown, setShowNotifDropdown] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState('');
+
+  const handleHeaderSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = headerSearch.trim();
+    navigate(q ? `/auctions?search=${encodeURIComponent(q)}` : '/auctions');
+  };
 
   const handleSignOut = async () => {
     await signOut();
@@ -163,14 +170,19 @@ export const Layout = () => {
             </div>
 
             {/* Global Search */}
-            <div className="flex-1 max-w-xl hidden md:flex items-center bg-[var(--elevated)] border border-[var(--border)] rounded-full px-4 py-2 focus-within:border-[var(--primary)] focus-within:ring-1 focus-within:ring-[var(--primary)] transition-all shadow-inner">
+            <form
+              onSubmit={handleHeaderSearch}
+              className="flex-1 max-w-xl hidden md:flex items-center bg-[var(--elevated)] border border-[var(--border)] rounded-full px-4 py-2 focus-within:border-[var(--primary)] focus-within:ring-1 focus-within:ring-[var(--primary)] transition-all shadow-inner"
+            >
               <Search className="text-[var(--text-muted)] w-4 h-4 shrink-0 mr-2" />
               <input
                 type="text"
+                value={headerSearch}
+                onChange={e => setHeaderSearch(e.target.value)}
                 placeholder="Search auctions, products and categories..."
                 className="w-full bg-transparent border-none outline-none text-sm text-[var(--text-main)] placeholder:text-[var(--text-muted)] font-medium"
               />
-            </div>
+            </form>
 
             <nav className="flex items-center gap-3">
               <motion.button

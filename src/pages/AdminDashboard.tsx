@@ -5,7 +5,7 @@ import { Navigate } from 'react-router-dom';
 import { ShieldAlert, Users, TrendingUp, AlertTriangle, CheckCircle, XCircle } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { toast } from 'react-hot-toast';
-import { getAuthHeaders, API_BASE_URL } from '../services/api';
+import { authFetch, API_BASE_URL } from '../services/api';
 
 export const AdminDashboard: React.FC = () => {
   const { user, role } = useAuth();
@@ -25,12 +25,8 @@ export const AdminDashboard: React.FC = () => {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const sellersRes = await fetch(`${API_BASE_URL}/admin/users/pending/`, {
-        headers: getAuthHeaders()
-      });
-      const productsRes = await fetch(`${API_BASE_URL}/admin/auctions/pending/`, {
-        headers: getAuthHeaders()
-      });
+      const sellersRes = await authFetch(`${API_BASE_URL}/admin/users/pending/`);
+      const productsRes = await authFetch(`${API_BASE_URL}/admin/auctions/pending/`);
 
       if (sellersRes.ok) {
         setPendingSellers(await sellersRes.json());
@@ -66,9 +62,8 @@ export const AdminDashboard: React.FC = () => {
   const approveSeller = async (id: number, verify: boolean) => {
     try {
       const status = verify ? 'VERIFIED' : 'REJECTED';
-      const res = await fetch(`${API_BASE_URL}/admin/users/${id}/verify/`, {
+      const res = await authFetch(`${API_BASE_URL}/admin/users/${id}/verify/`, {
         method: 'PATCH',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ verification_status: status })
       });
       if (res.ok) {
@@ -86,9 +81,8 @@ export const AdminDashboard: React.FC = () => {
   const approveProduct = async (id: number, approve: boolean) => {
     try {
       const status = approve ? 'APPROVED' : 'REJECTED';
-      const res = await fetch(`${API_BASE_URL}/admin/auctions/${id}/moderate/`, {
+      const res = await authFetch(`${API_BASE_URL}/admin/auctions/${id}/moderate/`, {
         method: 'PATCH',
-        headers: getAuthHeaders(),
         body: JSON.stringify({ moderation_status: status })
       });
       if (res.ok) {

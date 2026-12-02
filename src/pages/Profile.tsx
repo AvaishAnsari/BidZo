@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { useAuctions } from '../hooks/useAuctions';
-import { getAuthHeaders, API_BASE_URL as API } from '../services/api';
+import { authFetch, API_BASE_URL as API } from '../services/api';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Link, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -246,12 +246,10 @@ export const ProfilePage: React.FC = () => {
 
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active' | 'won' | 'outbid'>('all');
 
-  if (!user) return <Navigate to="/login" replace />;
-
   // ── Fetch profile ────────────────────────────────────────────────────────
   const fetchProfile = useCallback(async () => {
     try {
-      const res = await fetch(`${API}/users/me/`, { headers: getAuthHeaders() });
+      const res = await authFetch(`${API}/users/me/`);
       if (res.ok) {
         const data = await res.json();
         setProfileData(data);
@@ -264,7 +262,7 @@ export const ProfilePage: React.FC = () => {
   // ── Fetch bids ───────────────────────────────────────────────────────────
   const fetchBids = useCallback(async () => {
     try {
-      const res = await fetch(`${API}/users/me/bids/`, { headers: getAuthHeaders() });
+      const res = await authFetch(`${API}/users/me/bids/`);
       if (res.ok) setBids(await res.json());
     } catch (e) { console.error('Bids fetch error', e); }
     finally { setBidsLoading(false); }
@@ -273,13 +271,21 @@ export const ProfilePage: React.FC = () => {
   // ── Fetch addresses ──────────────────────────────────────────────────────
   const fetchAddresses = useCallback(async () => {
     try {
-      const res = await fetch(`${API}/users/me/addresses/`, { headers: getAuthHeaders() });
+      const res = await authFetch(`${API}/users/me/addresses/`);
       if (res.ok) setAddresses(await res.json());
     } catch (e) { console.error('Address fetch error', e); }
     finally { setAddrLoading(false); }
   }, []);
 
-  useEffect(() => { fetchProfile(); fetchBids(); fetchAddresses(); }, [fetchProfile, fetchBids, fetchAddresses]);
+  useEffect(() => {
+    if (user) {
+      fetchProfile();
+      fetchBids();
+      fetchAddresses();
+    }
+  }, [user, fetchProfile, fetchBids, fetchAddresses]);
+
+  if (!user) return <Navigate to="/login" replace />;
 
   // ── Derived data ─────────────────────────────────────────────────────────
   const activeBids = bids.filter(b => b.auction_status === 'live' || b.auction_status === 'upcoming');
@@ -303,7 +309,7 @@ export const ProfilePage: React.FC = () => {
     const url = editingAddr ? `${API}/users/me/addresses/${editingAddr.id}/` : `${API}/users/me/addresses/`;
     const method = editingAddr ? 'PATCH' : 'POST';
     try {
-      const res = await fetch(url, { method, headers: getAuthHeaders(), body: JSON.stringify(data) });
+      const res = await authFetch(url, { method, body: JSON.stringify(data) });
       if (res.ok) {
         toast.success(editingAddr ? 'Address updated' : 'Address added');
         setShowAddrForm(false); setEditingAddr(null);
@@ -318,7 +324,7 @@ export const ProfilePage: React.FC = () => {
   const deleteAddress = async (id: number) => {
     if (!confirm('Delete this address?')) return;
     try {
-      const res = await fetch(`${API}/users/me/addresses/${id}/`, { method: 'DELETE', headers: getAuthHeaders() });
+      const res = await authFetch(`${API}/users/me/addresses/${id}/`, { method: 'DELETE' });
       if (res.status === 204) { toast.success('Address removed'); fetchAddresses(); fetchProfile(); }
       else toast.error('Failed to delete address');
     } catch { toast.error('Failed to delete address'); }
@@ -326,8 +332,8 @@ export const ProfilePage: React.FC = () => {
 
   const setDefault = async (addr: Address) => {
     try {
-      const res = await fetch(`${API}/users/me/addresses/${addr.id}/`, {
-        method: 'PATCH', headers: getAuthHeaders(), body: JSON.stringify({ is_default: true }),
+      const res = await authFetch(`${API}/users/me/addresses/${addr.id}/`, {
+        method: 'PATCH', body: JSON.stringify({ is_default: true }),
       });
       if (res.ok) { toast.success('Default address updated'); fetchAddresses(); }
     } catch { toast.error('Failed to update address'); }
@@ -337,8 +343,8 @@ export const ProfilePage: React.FC = () => {
   const saveInfo = async () => {
     setInfoSaving(true);
     try {
-      const res = await fetch(`${API}/users/me/`, {
-        method: 'PATCH', headers: getAuthHeaders(),
+      const res = await authFetch(`${API}/users/me/`, {
+        method: 'PATCH',
         body: JSON.stringify({ first_name: infoForm.first_name, last_name: infoForm.last_name, phone: infoForm.phone || null, avatar_url: infoForm.avatar_url || null }),
       });
       if (res.ok) { toast.success('Profile updated'); setEditingInfo(false); fetchProfile(); }

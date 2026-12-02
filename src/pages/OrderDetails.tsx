@@ -5,7 +5,7 @@ import { ShoppingBag, ArrowLeft, Loader2, AlertCircle, CheckCircle } from 'lucid
 import { initializeRazorpayCheckout } from '../utils/razorpay';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
-import { API_ROOT_URL } from '../services/api';
+import { authFetch, API_ROOT_URL } from '../services/api';
 
 interface Order {
   id: string;
@@ -60,14 +60,8 @@ export function OrderDetails() {
       userName: order.buyer_name,
       onSuccess: async (response) => {
         try {
-          const token = localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token');
-          const apiUrl = API_ROOT_URL;
-          const verifyRes = await fetch(`${apiUrl}/api/orders/${order.id}/verify-payment/`, {
+          const verifyRes = await authFetch(`${API_ROOT_URL}/api/orders/${order.id}/verify-payment/`, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${token}`
-            },
             body: JSON.stringify({
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_order_id: response.razorpay_order_id,
@@ -91,14 +85,7 @@ export function OrderDetails() {
   useEffect(() => {
     const fetchOrder = async () => {
       try {
-        const token = localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token');
-        const apiUrl = API_ROOT_URL;
-        
-        const res = await fetch(`${apiUrl}/api/orders/${id}/`, {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
+        const res = await authFetch(`${API_ROOT_URL}/api/orders/${id}/`);
 
         if (!res.ok) {
           throw new Error('Failed to fetch order details');

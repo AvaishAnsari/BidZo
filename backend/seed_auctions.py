@@ -29,7 +29,7 @@ def seed(force=False):
         user.save()
     if hasattr(user, 'profile'):
         user.profile.role = 'seller'
-        user.profile.is_verified_seller = True
+        user.profile.verification_status = 'VERIFIED'
         user.profile.save()
 
     print("Seeding premium dataset...")

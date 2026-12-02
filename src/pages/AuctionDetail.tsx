@@ -8,8 +8,8 @@ import { VerifiedBadge, SellerRating } from '../components/TrustBadges';
 import { SmartBidAssistant } from '../components/SmartBidAssistant';
 import { generateMockTxHash, shortenTxHash, copyToClipboard } from '../utils/blockchain';
 import { placeBidRPC } from '../services/bidService';
-import { closeAuctionRPC } from '../services/auctionService';
-import { API_ROOT_URL } from '../services/api';
+import type { BidRecord } from '../services/auctionService';
+import { authFetch, API_ROOT_URL } from '../services/api';
 
 import { formatCurrency, maskEmail, timeAgo } from '../utils/format';
 import { predictFinalBid } from '../utils/ai';
@@ -98,29 +98,34 @@ export const AuctionDetail = () => {
       (auction.seller_name && user.email && auction.seller_name === user.email)
     )
   );
-  const isWinning    = isEnded && auction?.winner_id
-    ? auction.winner_id === user?.id
-    : !!(user && bids.length > 0 && bids[0].user_email === (user?.email ?? ''));
+  const isBidByCurrentUser = (bid: BidRecord | undefined): boolean => {
+    if (!user || !bid) return false;
+    if (bid.bidder_id != null && Number(bid.bidder_id) === Number(user.id)) return true;
+    return (
+      (!!user.email && bid.user_email === user.email) ||
+      (!!user.username && bid.user_email === user.username)
+    );
+  };
 
-  const prevTopBidRef = useRef<string | null>(null);
+  const isWinning = isEnded && auction?.winner_id
+    ? auction.winner_id === user?.id
+    : isBidByCurrentUser(bids[0]);
+
+  const prevWasTopBidderRef = useRef<boolean>(false);
 
   // ── Step 5a: Outbid toast ─────────────────────────────────────────
   useEffect(() => {
     if (!user || bids.length === 0) return;
-    const topEmail = bids[0].user_email;
-    const userEmail = user.email ?? '';
+    const currentlyWinning = isBidByCurrentUser(bids[0]);
 
     // Only fire if we were previously the top bidder and got outbid
-    if (
-      prevTopBidRef.current === userEmail &&
-      topEmail !== userEmail
-    ) {
+    if (prevWasTopBidderRef.current && !currentlyWinning) {
       toast.error(`You've been outbid! New top: ${formatCurrency(bids[0].amount)}`, {
         icon: '🔔',
         duration: 5000,
       });
     }
-    prevTopBidRef.current = topEmail;
+    prevWasTopBidderRef.current = currentlyWinning;
   }, [bids, user]);
 
   // ── Step 5b: Ending-soon toast (fires once when < 60s left) ──────
@@ -139,18 +144,12 @@ export const AuctionDetail = () => {
     if (msLeft > 60_000) endingSoonFiredRef.current = false;
   }, [parts, auction, isEnded, isUpcoming]);
 
-  // ── Step 5c: Atomic Back-end Closure Trigger ─────────────────────────────
+  // ── Step 5c: Sync ended status when countdown reaches 0 ───────────────────
   const closureFiredRef = useRef(false);
   useEffect(() => {
     if (isEnded && auction && auction.status !== 'ended' && !closureFiredRef.current) {
       closureFiredRef.current = true;
-      console.log('Timer expired. Requesting atomic formal closure from PostgreSQL...');
-      closeAuctionRPC(auction.id).then((res) => {
-         if (res.success) {
-           console.log('Auction formally locked securely.');
-           refetch(); // Pull the newly settled winner_id state
-         }
-      });
+      refetch();
     }
   }, [isEnded, auction, refetch]);
 
@@ -170,11 +169,7 @@ export const AuctionDetail = () => {
       const fetchAddresses = async () => {
         try {
           setIsFetchingAddresses(true);
-          const token = localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token');
-          const apiUrl = API_ROOT_URL;
-          const res = await fetch(`${apiUrl}/api/users/me/addresses/`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-          });
+          const res = await authFetch(`${API_ROOT_URL}/api/users/me/addresses/`);
           if (res.ok) {
             const data = await res.json();
             setAddresses(data);
@@ -633,19 +628,13 @@ export const AuctionDetail = () => {
                     onClick={async () => {
                       if (!selectedAddressId) return;
                       try {
-                        const token = localStorage.getItem('access_token') || localStorage.getItem('token') || sessionStorage.getItem('token');
-                        const apiUrl = API_ROOT_URL;
-                        const res = await fetch(`${apiUrl}/api/auctions/${auction.id}/order/`, {
+                        const res = await authFetch(`${API_ROOT_URL}/api/auctions/${auction.id}/order/`, {
                           method: 'POST',
-                          headers: {
-                            'Authorization': `Bearer ${token}`,
-                            'Content-Type': 'application/json'
-                          },
                           body: JSON.stringify({ delivery_address_id: selectedAddressId })
                         });
                         const data = await res.json();
                         if (res.ok) {
-                          window.location.href = `/order/${data.data.id}`;
+                          navigate(`/order/${data.data.id}`);
                         } else {
                           alert(data.error || "Failed to process order.");
                         }
@@ -839,7 +828,7 @@ export const AuctionDetail = () => {
                 <div className="flex flex-col gap-2.5">
                   <AnimatePresence initial={false}>
                     {bids.slice(0, 10).map((bid, i) => {
-                      const isMe = user?.email === bid.user_email;
+                      const isMe = isBidByCurrentUser(bid);
                       return (
                         <motion.div
                           key={bid.id}
@@ -919,6 +908,8 @@ export const AuctionDetail = () => {
         onClose={() => setIsBidHistoryModalOpen(false)}
         auctionId={id ?? ''}
         currentUserEmail={user?.email}
+        currentUserUsername={user?.username}
+        currentUserId={user?.id}
       />
     </div>
   );

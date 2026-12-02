@@ -53,6 +53,10 @@ export const Home = () => {
     if (cat) {
       setFilterCategory(cat);
     }
+    const search = searchParams.get('search');
+    if (search !== null) {
+      setSearchQuery(search);
+    }
   }, [searchParams]);
 
   // Auto-advance slides

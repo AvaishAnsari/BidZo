@@ -89,9 +89,10 @@ export function useAuction(id: string | undefined): UseAuctionResult {
 
       const record: BidRecord = {
         id: bid.id,
-        amount: bid.amount,
+        amount: Number(bid.amount),
         created_at: bid.timestamp || new Date().toISOString(),
-        user_email: bid.bidder_username || 'Anonymous', // We mapped this in serializer
+        user_email: bid.bidder_name || bid.bidder_username || 'Anonymous',
+        bidder_id: typeof bid.bidder === 'number' ? bid.bidder : bid.bidder?.id,
       };
 
       setBids(prev => {
