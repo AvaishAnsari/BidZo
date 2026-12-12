@@ -182,6 +182,6 @@ RECAPTCHA_MIN_SCORE = float(os.environ.get('RECAPTCHA_MIN_SCORE', '0.5'))
 RECAPTCHA_BYPASS_IN_DEV = os.environ.get('RECAPTCHA_BYPASS_IN_DEV', 'False') == 'True'
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = os.path.join(Path(__file__).resolve().parent, 'media')
 DATA_UPLOAD_MAX_MEMORY_SIZE = 26214400  # 25 MB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 26214400  # 25 MB
