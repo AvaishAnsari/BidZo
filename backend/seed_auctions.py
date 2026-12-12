@@ -15,8 +15,18 @@ from django.contrib.auth.models import User
 from auctions.models import AuctionItem, Bid
 
 def seed(force=False):
+    now = timezone.now()
     if not force and AuctionItem.objects.filter(moderation_status='APPROVED').exists():
-        print("Approved auctions already exist. Skipping automatic seed.")
+        if not AuctionItem.objects.filter(moderation_status='APPROVED', end_time__gt=now).exists():
+            expired_items = list(AuctionItem.objects.filter(moderation_status='APPROVED', end_time__lte=now).order_by('id'))
+            for i, item in enumerate(expired_items):
+                AuctionItem.objects.filter(pk=item.pk).update(
+                    status='active',
+                    end_time=now + datetime.timedelta(days=30 + (i * 3)),
+                )
+            print(f"Extended {len(expired_items)} expired approved auctions to live.")
+        else:
+            print("Approved live auctions already exist. Skipping automatic seed.")
         return
 
     print("Clearing existing junk auctions...")
@@ -153,9 +163,9 @@ def seed(force=False):
             starting_price=item['starting_price'],
             current_highest_bid=item['current_highest_bid'],
             image_url=item['image_url'],
-            start_time=timezone.now(),
-            end_time=timezone.now() + datetime.timedelta(days=item['end_days']),
-            status='live',
+            start_time=now,
+            end_time=now + datetime.timedelta(days=30 + (item['end_days'] * 5)),
+            status='active',
             moderation_status='APPROVED'
         )
     print(f"Successfully seeded {len(dataset)} premium auction items!")
