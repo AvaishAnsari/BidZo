@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { useAuctions } from '../hooks/useAuctions';
 import { authFetch, API_BASE_URL as API } from '../services/api';
+import { resolveMediaUrl } from '../services/auctionService';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Link, Navigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -10,13 +11,17 @@ import {
   User, Mail, Phone, MapPin, Shield, Heart, Gavel, Trophy,
   Edit2, Plus, Trash2, Check, ChevronRight, Loader2,
   Clock, TrendingUp, Package, Home, Briefcase, AlertCircle,
-  Save, ArrowRight, BarChart2, BadgeCheck,
+  Save, ArrowRight, BarChart2, BadgeCheck, ExternalLink, Sparkles,
 } from 'lucide-react';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function fmt(amount: number | string) {
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(Number(amount));
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 2,
+  }).format(Number(amount));
 }
 
 function timeLeft(end: string) {
@@ -34,13 +39,16 @@ function maskPhone(phone: string) {
   return phone.slice(0, 3) + ' XXXXX ' + phone.slice(-2);
 }
 
-function completionScore(profile: any): { pct: number; items: { label: string; done: boolean; required: boolean }[] } {
-  const items = [
-    { label: 'Username',        done: !!profile?.username,    required: true },
-    { label: 'Email',           done: !!profile?.email,       required: true },
-    { label: 'First Name',      done: !!profile?.first_name,  required: false },
-    { label: 'Phone Number',    done: !!profile?.phone,       required: false },
-    { label: 'Delivery Address',done: (profile?.total_addresses ?? 0) > 0, required: false },
+function completionScore(profile: ProfileData | null): {
+  pct: number;
+  items: { label: string; done: boolean; required: boolean; targetTab: Tab }[];
+} {
+  const items: { label: string; done: boolean; required: boolean; targetTab: Tab }[] = [
+    { label: 'Username', done: !!profile?.username, required: true, targetTab: 'info' },
+    { label: 'Email', done: !!profile?.email, required: true, targetTab: 'info' },
+    { label: 'First Name', done: !!profile?.first_name, required: false, targetTab: 'info' },
+    { label: 'Phone Number', done: !!profile?.phone, required: false, targetTab: 'info' },
+    { label: 'Delivery Address', done: (profile?.total_addresses ?? 0) > 0, required: false, targetTab: 'addresses' },
   ];
   const done = items.filter(i => i.done).length;
   return { pct: Math.round((done / items.length) * 100), items };
@@ -85,52 +93,65 @@ interface ProfileData {
   avatar_url: string | null;
   total_bids: number;
   total_addresses: number;
+  verification_status?: string;
+  business_name?: string | null;
+  business_registration_number?: string | null;
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-const TabBtn: React.FC<{ id: Tab; active: Tab; label: string; icon: React.ReactNode; onClick: (t: Tab) => void }> = ({ id, active, label, icon, onClick }) => (
-  <button
-    onClick={() => onClick(id)}
-    className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl border-none cursor-pointer text-sm w-full transition-all border-l-2 ${
-      active === id
-        ? 'bg-[var(--primary)]/15 text-[var(--primary)] font-bold border-l-[var(--primary)]'
-        : 'bg-transparent text-[var(--text-muted)] font-medium border-l-transparent hover:bg-[var(--elevated)]'
-    }`}
-  >
-    {icon}
-    <span>{label}</span>
-  </button>
-);
-
-const Section: React.FC<{ title: string; children: React.ReactNode; action?: React.ReactNode }> = ({ title, children, action }) => (
-  <div className="market-card rounded-2xl p-6 mb-5">
-    <div className="flex items-center justify-between mb-5">
-      <h3 className="m-0 text-[var(--text-main)] font-bold text-base">{title}</h3>
+const Section: React.FC<{ title: string; subtitle?: string; children: React.ReactNode; action?: React.ReactNode }> = ({
+  title,
+  subtitle,
+  children,
+  action,
+}) => (
+  <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 mb-5 shadow-sm">
+    <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
+      <div>
+        <h3 className="m-0 text-[var(--text-main)] font-bold text-base tracking-tight">{title}</h3>
+        {subtitle && <p className="m-0 mt-0.5 text-xs text-[var(--text-muted)]">{subtitle}</p>}
+      </div>
       {action}
     </div>
     {children}
   </div>
 );
 
-const EmptyState: React.FC<{ icon: React.ReactNode; title: string; subtitle: string; action?: React.ReactNode }> = ({ icon, title, subtitle, action }) => (
-  <div className="flex flex-col items-center justify-center py-14 px-6 text-center">
-    <div className="w-16 h-16 rounded-full bg-[var(--surface)] border border-[var(--border)] flex items-center justify-center mb-5">
+const EmptyState: React.FC<{ icon: React.ReactNode; title: string; subtitle: string; action?: React.ReactNode }> = ({
+  icon,
+  title,
+  subtitle,
+  action,
+}) => (
+  <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
+    <div className="w-16 h-16 rounded-2xl bg-[var(--elevated)] border border-[var(--border)] flex items-center justify-center mb-4">
       {icon}
     </div>
-    <h3 className="text-[var(--text-main)] text-lg font-bold m-0 mb-2">{title}</h3>
+    <h3 className="text-[var(--text-main)] text-lg font-bold m-0 mb-1.5">{title}</h3>
     <p className="text-[var(--text-muted)] max-w-xs leading-relaxed m-0 mb-5 text-sm">{subtitle}</p>
     {action}
   </div>
 );
 
-const Pill: React.FC<{ color?: string; children: React.ReactNode; variant?: 'success' | 'warning' | 'primary' | 'danger' | 'muted' }> = ({ color, children, variant = 'primary' }) => {
-  const bg = variant === 'success' ? 'bg-[var(--success)]/10' : variant === 'warning' ? 'bg-[var(--warning)]/10' : variant === 'danger' ? 'bg-[var(--danger)]/10' : variant === 'muted' ? 'bg-[var(--elevated)]' : 'bg-[var(--primary)]/10';
-  const text = variant === 'success' ? 'text-[var(--success)]' : variant === 'warning' ? 'text-[var(--warning)]' : variant === 'danger' ? 'text-[var(--danger)]' : variant === 'muted' ? 'text-[var(--text-muted)]' : 'text-[var(--primary)]';
-  const border = variant === 'success' ? 'border-[var(--success)]/25' : variant === 'warning' ? 'border-[var(--warning)]/25' : variant === 'danger' ? 'border-[var(--danger)]/25' : variant === 'muted' ? 'border-[var(--border)]' : 'border-[var(--primary)]/25';
+type PillVariant = 'success' | 'warning' | 'primary' | 'danger' | 'muted';
+
+const Pill: React.FC<{ children: React.ReactNode; variant?: PillVariant }> = ({
+  children,
+  variant = 'primary',
+}) => {
+  const styles: Record<PillVariant, string> = {
+    success: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25',
+    warning: 'bg-amber-500/10 text-amber-400 border-amber-500/25',
+    danger: 'bg-red-500/10 text-red-400 border-red-500/25',
+    muted: 'bg-[var(--elevated)] text-[var(--text-muted)] border-[var(--border)]',
+    primary: 'bg-[var(--primary)]/10 text-[var(--primary)] border-[var(--primary)]/25',
+  };
 
   return (
-    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide border ${bg} ${text} ${border}`} style={color ? { color, borderColor: color } : undefined}>
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide border ${styles[variant]}`}
+    >
       {children}
     </span>
   );
@@ -138,86 +159,196 @@ const Pill: React.FC<{ color?: string; children: React.ReactNode; variant?: 'suc
 
 // ── ADDRESS FORM ──────────────────────────────────────────────────────────────
 
-const EMPTY_ADDR = { full_name: '', address_line_1: '', address_line_2: '', city: '', state: '', postal_code: '', country: 'India', phone: '', address_type: 'home' as const, is_default: false };
+const EMPTY_ADDR = {
+  full_name: '',
+  address_line_1: '',
+  address_line_2: '',
+  city: '',
+  state: '',
+  postal_code: '',
+  country: 'India',
+  phone: '',
+  address_type: 'home' as 'home' | 'work' | 'other',
+  is_default: false,
+};
 
-const AddressForm: React.FC<{ initial?: Partial<Address>; onSave: (data: any) => Promise<void>; onCancel: () => void }> = ({ initial, onSave, onCancel }) => {
+const inputClass =
+  'w-full px-3.5 py-2.5 bg-[var(--bg)] border border-[var(--border)] rounded-xl text-[var(--text-main)] text-sm outline-none transition-all focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 placeholder:text-[var(--text-muted)]/60';
+const labelClass =
+  'block text-[var(--text-muted)] text-[11px] font-bold uppercase tracking-wider mb-1.5';
+
+const AddressForm: React.FC<{
+  initial?: Partial<Address>;
+  onSave: (data: any) => Promise<void>;
+  onCancel: () => void;
+}> = ({ initial, onSave, onCancel }) => {
   const [form, setForm] = useState({ ...EMPTY_ADDR, ...initial });
   const [saving, setSaving] = useState(false);
   const set = (k: string, v: any) => setForm(f => ({ ...f, [k]: v }));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.full_name.trim() || !form.address_line_1.trim() || !form.city.trim() || !form.state.trim() || !form.postal_code.trim() || !form.phone.trim()) {
-      toast.error('Please fill all required fields'); return;
+    if (
+      !form.full_name.trim() ||
+      !form.address_line_1.trim() ||
+      !form.city.trim() ||
+      !form.state.trim() ||
+      !form.postal_code.trim() ||
+      !form.phone.trim()
+    ) {
+      toast.error('Please fill all required fields');
+      return;
     }
     setSaving(true);
     await onSave(form);
     setSaving(false);
   };
 
-  const inputStyle: React.CSSProperties = { width: '100%', padding: '0.65rem 0.9rem', background: 'rgba(17,24,39,0.7)', border: '1px solid rgba(75,85,99,0.5)', borderRadius: '0.6rem', color: 'white', fontSize: '0.875rem', outline: 'none', boxSizing: 'border-box' };
-  const labelStyle: React.CSSProperties = { display: 'block', color: '#9ca3af', fontSize: '0.75rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.4rem' };
-
   return (
-    <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '1rem' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+    <form onSubmit={handleSubmit} className="grid gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label style={labelStyle}>Full Name *</label>
-          <input style={inputStyle} value={form.full_name} onChange={e => set('full_name', e.target.value)} placeholder="Full name" />
+          <label className={labelClass}>Full Name *</label>
+          <input
+            className={inputClass}
+            value={form.full_name}
+            onChange={e => set('full_name', e.target.value)}
+            placeholder="Full name"
+          />
         </div>
         <div>
-          <label style={labelStyle}>Phone *</label>
-          <input style={inputStyle} value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="+91 XXXXX XXXXX" />
+          <label className={labelClass}>Phone *</label>
+          <input
+            className={inputClass}
+            value={form.phone}
+            onChange={e => set('phone', e.target.value)}
+            placeholder="+91 XXXXX XXXXX"
+          />
         </div>
       </div>
+
       <div>
-        <label style={labelStyle}>Address Line 1 *</label>
-        <input style={inputStyle} value={form.address_line_1} onChange={e => set('address_line_1', e.target.value)} placeholder="Street address" />
+        <label className={labelClass}>Address Line 1 *</label>
+        <input
+          className={inputClass}
+          value={form.address_line_1}
+          onChange={e => set('address_line_1', e.target.value)}
+          placeholder="Street address"
+        />
       </div>
+
       <div>
-        <label style={labelStyle}>Address Line 2</label>
-        <input style={inputStyle} value={form.address_line_2 || ''} onChange={e => set('address_line_2', e.target.value)} placeholder="Apt, suite, etc. (optional)" />
+        <label className={labelClass}>Address Line 2</label>
+        <input
+          className={inputClass}
+          value={form.address_line_2 || ''}
+          onChange={e => set('address_line_2', e.target.value)}
+          placeholder="Apt, suite, etc. (optional)"
+        />
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '1rem' }}>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
-          <label style={labelStyle}>City *</label>
-          <input style={inputStyle} value={form.city} onChange={e => set('city', e.target.value)} placeholder="City" />
+          <label className={labelClass}>City *</label>
+          <input
+            className={inputClass}
+            value={form.city}
+            onChange={e => set('city', e.target.value)}
+            placeholder="City"
+          />
         </div>
         <div>
-          <label style={labelStyle}>State *</label>
-          <input style={inputStyle} value={form.state} onChange={e => set('state', e.target.value)} placeholder="State" />
+          <label className={labelClass}>State *</label>
+          <input
+            className={inputClass}
+            value={form.state}
+            onChange={e => set('state', e.target.value)}
+            placeholder="State"
+          />
         </div>
         <div>
-          <label style={labelStyle}>PIN Code *</label>
-          <input style={inputStyle} value={form.postal_code} onChange={e => set('postal_code', e.target.value)} placeholder="560001" />
+          <label className={labelClass}>PIN Code *</label>
+          <input
+            className={inputClass}
+            value={form.postal_code}
+            onChange={e => set('postal_code', e.target.value)}
+            placeholder="560001"
+          />
         </div>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label style={labelStyle}>Country</label>
-          <input style={inputStyle} value={form.country} onChange={e => set('country', e.target.value)} />
+          <label className={labelClass}>Country</label>
+          <input
+            className={inputClass}
+            value={form.country}
+            onChange={e => set('country', e.target.value)}
+          />
         </div>
         <div>
-          <label style={labelStyle}>Address Type</label>
-          <select style={{ ...inputStyle, cursor: 'pointer' }} value={form.address_type} onChange={e => set('address_type', e.target.value)}>
-            <option value="home">🏠 Home</option>
-            <option value="work">💼 Work</option>
-            <option value="other">📍 Other</option>
+          <label className={labelClass}>Address Type</label>
+          <select
+            className={`${inputClass} cursor-pointer`}
+            value={form.address_type}
+            onChange={e => set('address_type', e.target.value)}
+          >
+            <option value="home">Home</option>
+            <option value="work">Work</option>
+            <option value="other">Other</option>
           </select>
         </div>
       </div>
-      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', color: '#d1d5db', fontSize: '0.875rem' }}>
-        <input type="checkbox" checked={form.is_default} onChange={e => set('is_default', e.target.checked)} />
-        Set as default address
+
+      <label className="flex items-center gap-2.5 cursor-pointer text-[var(--text-main)] text-sm font-medium select-none">
+        <input
+          type="checkbox"
+          checked={form.is_default}
+          onChange={e => set('is_default', e.target.checked)}
+          className="w-4 h-4 accent-[var(--primary)] rounded cursor-pointer"
+        />
+        Set as default delivery address
       </label>
-      <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
-        <button type="button" onClick={onCancel} style={{ padding: '0.6rem 1.25rem', background: 'transparent', border: '1px solid rgba(75,85,99,0.5)', borderRadius: '0.6rem', color: '#9ca3af', cursor: 'pointer', fontSize: '0.875rem', fontWeight: 600 }}>Cancel</button>
-        <button type="submit" disabled={saving} style={{ padding: '0.6rem 1.25rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', border: 'none', borderRadius: '0.6rem', color: 'white', cursor: saving ? 'not-allowed' : 'pointer', fontSize: '0.875rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.4rem', opacity: saving ? 0.7 : 1 }}>
-          {saving ? <Loader2 style={{ width: '0.9rem', height: '0.9rem', animation: 'spin 1s linear infinite' }} /> : <Save style={{ width: '0.9rem', height: '0.9rem' }} />}
+
+      <div className="flex gap-3 justify-end pt-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-5 py-2.5 bg-transparent border border-[var(--border)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--elevated)] cursor-pointer text-sm font-semibold transition-colors"
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          disabled={saving}
+          className="px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white rounded-xl cursor-pointer text-sm font-bold flex items-center gap-2 border-none shadow-md shadow-[var(--primary)]/20 disabled:opacity-60 disabled:cursor-not-allowed transition-all"
+        >
+          {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
           {saving ? 'Saving…' : 'Save Address'}
         </button>
       </div>
     </form>
+  );
+};
+
+// ── Thumbnail helper ──────────────────────────────────────────────────────────
+
+const AuctionThumb: React.FC<{ src?: string; alt?: string }> = ({ src, alt = '' }) => {
+  const [failed, setFailed] = useState(false);
+  const resolved = resolveMediaUrl(src);
+  return (
+    <div className="w-16 h-16 rounded-xl bg-[var(--elevated)] border border-[var(--border)] overflow-hidden shrink-0 flex items-center justify-center">
+      {resolved && !failed ? (
+        <img
+          src={resolved}
+          alt={alt}
+          className="w-full h-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Package className="w-6 h-6 text-[var(--text-muted)] opacity-60" />
+      )}
+    </div>
   );
 };
 
@@ -241,7 +372,12 @@ export const ProfilePage: React.FC = () => {
   const [editingAddr, setEditingAddr] = useState<Address | null>(null);
 
   const [editingInfo, setEditingInfo] = useState(false);
-  const [infoForm, setInfoForm] = useState({ first_name: '', last_name: '', phone: '', avatar_url: '' });
+  const [infoForm, setInfoForm] = useState({
+    first_name: '',
+    last_name: '',
+    phone: '',
+    avatar_url: '',
+  });
   const [infoSaving, setInfoSaving] = useState(false);
 
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active' | 'won' | 'outbid'>('all');
@@ -253,10 +389,18 @@ export const ProfilePage: React.FC = () => {
       if (res.ok) {
         const data = await res.json();
         setProfileData(data);
-        setInfoForm({ first_name: data.first_name || '', last_name: data.last_name || '', phone: data.phone || '', avatar_url: data.avatar_url || '' });
+        setInfoForm({
+          first_name: data.first_name || '',
+          last_name: data.last_name || '',
+          phone: data.phone || '',
+          avatar_url: data.avatar_url || '',
+        });
       }
-    } catch (e) { console.error('Profile fetch error', e); }
-    finally { setProfileLoading(false); }
+    } catch (e) {
+      console.error('Profile fetch error', e);
+    } finally {
+      setProfileLoading(false);
+    }
   }, []);
 
   // ── Fetch bids ───────────────────────────────────────────────────────────
@@ -264,8 +408,11 @@ export const ProfilePage: React.FC = () => {
     try {
       const res = await authFetch(`${API}/users/me/bids/`);
       if (res.ok) setBids(await res.json());
-    } catch (e) { console.error('Bids fetch error', e); }
-    finally { setBidsLoading(false); }
+    } catch (e) {
+      console.error('Bids fetch error', e);
+    } finally {
+      setBidsLoading(false);
+    }
   }, []);
 
   // ── Fetch addresses ──────────────────────────────────────────────────────
@@ -273,8 +420,11 @@ export const ProfilePage: React.FC = () => {
     try {
       const res = await authFetch(`${API}/users/me/addresses/`);
       if (res.ok) setAddresses(await res.json());
-    } catch (e) { console.error('Address fetch error', e); }
-    finally { setAddrLoading(false); }
+    } catch (e) {
+      console.error('Address fetch error', e);
+    } finally {
+      setAddrLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -300,43 +450,64 @@ export const ProfilePage: React.FC = () => {
   const latestActiveBidMap = new Map<number, BidRecord>();
   activeBids.forEach(b => {
     const existing = latestActiveBidMap.get(b.auction_item);
-    if (!existing || Number(b.amount) > Number(existing.amount)) latestActiveBidMap.set(b.auction_item, b);
+    if (!existing || Number(b.amount) > Number(existing.amount)) {
+      latestActiveBidMap.set(b.auction_item, b);
+    }
   });
   const uniqueActiveBids = Array.from(latestActiveBidMap.values());
 
   // ── Address handlers ─────────────────────────────────────────────────────
   const saveAddress = async (data: any) => {
-    const url = editingAddr ? `${API}/users/me/addresses/${editingAddr.id}/` : `${API}/users/me/addresses/`;
+    const url = editingAddr
+      ? `${API}/users/me/addresses/${editingAddr.id}/`
+      : `${API}/users/me/addresses/`;
     const method = editingAddr ? 'PATCH' : 'POST';
     try {
       const res = await authFetch(url, { method, body: JSON.stringify(data) });
       if (res.ok) {
         toast.success(editingAddr ? 'Address updated' : 'Address added');
-        setShowAddrForm(false); setEditingAddr(null);
-        fetchAddresses(); fetchProfile();
+        setShowAddrForm(false);
+        setEditingAddr(null);
+        fetchAddresses();
+        fetchProfile();
       } else {
         const err = await res.json();
         toast.error(JSON.stringify(err));
       }
-    } catch { toast.error('Failed to save address'); }
+    } catch {
+      toast.error('Failed to save address');
+    }
   };
 
   const deleteAddress = async (id: number) => {
     if (!confirm('Delete this address?')) return;
     try {
       const res = await authFetch(`${API}/users/me/addresses/${id}/`, { method: 'DELETE' });
-      if (res.status === 204) { toast.success('Address removed'); fetchAddresses(); fetchProfile(); }
-      else toast.error('Failed to delete address');
-    } catch { toast.error('Failed to delete address'); }
+      if (res.status === 204) {
+        toast.success('Address removed');
+        fetchAddresses();
+        fetchProfile();
+      } else {
+        toast.error('Failed to delete address');
+      }
+    } catch {
+      toast.error('Failed to delete address');
+    }
   };
 
   const setDefault = async (addr: Address) => {
     try {
       const res = await authFetch(`${API}/users/me/addresses/${addr.id}/`, {
-        method: 'PATCH', body: JSON.stringify({ is_default: true }),
+        method: 'PATCH',
+        body: JSON.stringify({ is_default: true }),
       });
-      if (res.ok) { toast.success('Default address updated'); fetchAddresses(); }
-    } catch { toast.error('Failed to update address'); }
+      if (res.ok) {
+        toast.success('Default address updated');
+        fetchAddresses();
+      }
+    } catch {
+      toast.error('Failed to update address');
+    }
   };
 
   // ── Profile info save ────────────────────────────────────────────────────
@@ -345,26 +516,65 @@ export const ProfilePage: React.FC = () => {
     try {
       const res = await authFetch(`${API}/users/me/`, {
         method: 'PATCH',
-        body: JSON.stringify({ first_name: infoForm.first_name, last_name: infoForm.last_name, phone: infoForm.phone || null, avatar_url: infoForm.avatar_url || null }),
+        body: JSON.stringify({
+          first_name: infoForm.first_name,
+          last_name: infoForm.last_name,
+          phone: infoForm.phone || null,
+          avatar_url: infoForm.avatar_url || null,
+        }),
       });
-      if (res.ok) { toast.success('Profile updated'); setEditingInfo(false); fetchProfile(); }
-      else { const err = await res.json(); toast.error(JSON.stringify(err)); }
-    } catch { toast.error('Failed to update profile'); }
-    finally { setInfoSaving(false); }
+      if (res.ok) {
+        toast.success('Profile updated');
+        setEditingInfo(false);
+        fetchProfile();
+      } else {
+        const err = await res.json();
+        toast.error(JSON.stringify(err));
+      }
+    } catch {
+      toast.error('Failed to update profile');
+    } finally {
+      setInfoSaving(false);
+    }
   };
 
-  // ── Stats ────────────────────────────────────────────────────────────────
-  const totalBids = profileData?.total_bids ?? 0;
-  const stats = [
-    { label: 'Total Bids', value: totalBids, icon: <Gavel style={{ width: '1.1rem', height: '1.1rem', color: '#818cf8' }} />, color: '#6366f1' },
-    { label: 'Active Bids', value: uniqueActiveBids.length, icon: <TrendingUp style={{ width: '1.1rem', height: '1.1rem', color: '#34d399' }} />, color: '#10b981' },
-    { label: 'Auctions Won', value: wonBids.length, icon: <Trophy style={{ width: '1.1rem', height: '1.1rem', color: '#fbbf24' }} />, color: '#f59e0b' },
-    { label: 'Watchlist', value: watchlist.length, icon: <Heart style={{ width: '1.1rem', height: '1.1rem', color: '#f87171' }} />, color: '#ef4444' },
+  // ── Stats & Nav ──────────────────────────────────────────────────────────
+  const totalBids = profileData?.total_bids ?? bids.length;
+  const stats: { label: string; value: number; icon: React.ReactNode; bg: string; tab: Tab }[] = [
+    {
+      label: 'Total Bids',
+      value: totalBids,
+      icon: <Gavel className="w-4 h-4 text-[var(--primary)]" />,
+      bg: 'bg-[var(--primary)]/10',
+      tab: 'history',
+    },
+    {
+      label: 'Active Bids',
+      value: uniqueActiveBids.length,
+      icon: <TrendingUp className="w-4 h-4 text-emerald-400" />,
+      bg: 'bg-emerald-500/10',
+      tab: 'bids',
+    },
+    {
+      label: 'Auctions Won',
+      value: wonBids.length,
+      icon: <Trophy className="w-4 h-4 text-amber-400" />,
+      bg: 'bg-amber-500/10',
+      tab: 'won',
+    },
+    {
+      label: 'Watchlist',
+      value: watchlist.length,
+      icon: <Heart className="w-4 h-4 text-rose-400" />,
+      bg: 'bg-rose-500/10',
+      tab: 'watchlist',
+    },
   ];
 
   const { pct, items: completionItems } = completionScore(profileData);
 
-  const addrTypeIcon = (t: string) => t === 'home' ? <Home style={{ width: '0.8rem', height: '0.8rem' }} /> : t === 'work' ? <Briefcase style={{ width: '0.8rem', height: '0.8rem' }} /> : <MapPin style={{ width: '0.8rem', height: '0.8rem' }} />;
+  const addrTypeIcon = (t: string) =>
+    t === 'home' ? <Home className="w-3 h-3" /> : t === 'work' ? <Briefcase className="w-3 h-3" /> : <MapPin className="w-3 h-3" />;
 
   // ── History filter ───────────────────────────────────────────────────────
   const filteredHistory = bids.filter(b => {
@@ -376,15 +586,15 @@ export const ProfilePage: React.FC = () => {
   });
 
   // ── Sidebar nav ──────────────────────────────────────────────────────────
-  const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
-    { id: 'overview',   label: 'Overview',           icon: <BarChart2 style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'info',       label: 'Personal Info',       icon: <User style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'addresses',  label: 'My Addresses',        icon: <MapPin style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'bids',       label: 'Active Bids',         icon: <Gavel style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'history',    label: 'Bid History',         icon: <Clock style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'won',        label: 'Auctions Won',        icon: <Trophy style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'watchlist',  label: 'Watchlist',           icon: <Heart style={{ width: '1rem', height: '1rem' }} /> },
-    { id: 'security',   label: 'Security',            icon: <Shield style={{ width: '1rem', height: '1rem' }} /> },
+  const navItems: { id: Tab; label: string; icon: React.ReactNode; badge?: number }[] = [
+    { id: 'overview', label: 'Overview', icon: <BarChart2 className="w-4 h-4" /> },
+    { id: 'info', label: 'Personal Info', icon: <User className="w-4 h-4" /> },
+    { id: 'addresses', label: 'My Addresses', icon: <MapPin className="w-4 h-4" />, badge: addresses.length || undefined },
+    { id: 'bids', label: 'Active Bids', icon: <Gavel className="w-4 h-4" />, badge: uniqueActiveBids.length || undefined },
+    { id: 'history', label: 'Bid History', icon: <Clock className="w-4 h-4" />, badge: bids.length || undefined },
+    { id: 'won', label: 'Auctions Won', icon: <Trophy className="w-4 h-4" />, badge: wonBids.length || undefined },
+    { id: 'watchlist', label: 'Watchlist', icon: <Heart className="w-4 h-4" />, badge: watchlist.length || undefined },
+    { id: 'security', label: 'Security', icon: <Shield className="w-4 h-4" /> },
   ];
 
   const displayName = profileData?.first_name
@@ -393,205 +603,498 @@ export const ProfilePage: React.FC = () => {
 
   const avatarInitial = displayName.charAt(0).toUpperCase();
 
+  const handleQuickComplete = (targetTab: Tab) => {
+    setActiveTab(targetTab);
+    if (targetTab === 'info') setEditingInfo(true);
+    if (targetTab === 'addresses') {
+      setEditingAddr(null);
+      setShowAddrForm(true);
+    }
+  };
+
   // ── Render ───────────────────────────────────────────────────────────────
   return (
-    <div style={{ padding: '1.5rem 0', width: '100%', minHeight: '80vh' }}>
+    <div className="py-4 w-full min-h-[80vh]">
 
-      {/* PROFILE HEADER */}
-      <div style={{ background: 'rgba(17,24,39,0.6)', border: '1px solid rgba(55,65,81,0.6)', borderRadius: '1.25rem', padding: '1.75rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '1.5rem', flexWrap: 'wrap' }}>
-        {/* Avatar */}
-        <div style={{ position: 'relative', flexShrink: 0 }}>
-          {profileData?.avatar_url ? (
-            <img src={profileData.avatar_url} alt="Avatar" style={{ width: '5rem', height: '5rem', borderRadius: '50%', objectFit: 'cover', border: '2px solid rgba(99,102,241,0.5)' }} />
-          ) : (
-            <div style={{ width: '5rem', height: '5rem', borderRadius: '50%', background: 'linear-gradient(135deg,#6366f1,#a855f7)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2rem', fontWeight: 800, color: 'white', boxShadow: '0 0 20px rgba(99,102,241,0.4)' }}>
-              {avatarInitial}
-            </div>
-          )}
-          <div style={{ position: 'absolute', bottom: 0, right: 0, width: '1.2rem', height: '1.2rem', borderRadius: '50%', background: '#10b981', border: '2px solid #111827', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Check style={{ width: '0.55rem', height: '0.55rem', color: 'white' }} />
-          </div>
+      {/* ── PROFILE HERO HEADER ───────────────────────────────────────────── */}
+      <div className="relative overflow-hidden bg-[var(--surface)] border border-[var(--border)] rounded-2xl mb-6 shadow-md">
+        {/* Subtle top gradient banner */}
+        <div className="h-20 w-full bg-gradient-to-r from-[var(--primary)]/25 via-[var(--accent)]/15 to-emerald-500/10 border-b border-[var(--border)] relative">
+          <div className="absolute -top-10 right-10 w-48 h-48 bg-[var(--primary)]/20 rounded-full blur-3xl pointer-events-none" />
         </div>
 
-        {/* Info */}
-        <div className="flex-1 min-w-[200px]">
-          <div className="flex items-center gap-3 flex-wrap mb-1">
-            <h1 className="m-0 text-[var(--text-main)] text-2xl font-extrabold">{displayName}</h1>
-            <Pill variant={user?.role === 'seller' ? 'warning' : 'primary'}>
-              {user?.role === 'seller' ? 'Seller Account' : 'Buyer Account'}
-            </Pill>
-          </div>
-          <p className="m-0 mb-2.5 text-[var(--text-muted)] text-sm flex items-center gap-1.5">
-            <Mail className="w-3.5 h-3.5" />
-            {user.email}
-          </p>
-          <div className="flex gap-2.5 flex-wrap">
-            <Pill variant="success"><BadgeCheck className="w-3 h-3" /> Email Verified</Pill>
-            {profileData?.phone
-              ? <Pill variant="primary"><Phone className="w-3 h-3" /> Phone Added</Pill>
-              : <Pill variant="muted"><Phone className="w-3 h-3" /> Phone Not Added</Pill>
-            }
-          </div>
-        </div>
-
-        {/* Stats row */}
-        <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap', marginLeft: 'auto', paddingLeft: '1rem', borderLeft: '1px solid rgba(255,255,255,0.1)' }}>
-          {stats.map(s => (
-            <div key={s.label} style={{ textAlign: 'center', minWidth: '70px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', marginBottom: '0.2rem' }}>
-                {s.icon}
-                <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#f3f4f6', lineHeight: 1 }}>{s.value}</div>
+        <div className="px-6 pb-6 -mt-10 relative flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          {/* Avatar + Identity */}
+          <div className="flex flex-col sm:flex-row sm:items-end gap-4 min-w-0">
+            <div className="relative shrink-0 w-20 h-20">
+              {profileData?.avatar_url ? (
+                <img
+                  src={profileData.avatar_url}
+                  alt="Avatar"
+                  className="w-20 h-20 rounded-2xl object-cover border-4 border-[var(--surface)] shadow-xl"
+                />
+              ) : (
+                <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-violet-600 border-4 border-[var(--surface)] flex items-center justify-center text-3xl font-black text-white shadow-xl">
+                  {avatarInitial}
+                </div>
+              )}
+              <div
+                className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-emerald-500 border-2 border-[var(--surface)] flex items-center justify-center shadow"
+                title="Verified Account"
+              >
+                <Check className="w-3 h-3 text-white stroke-[3]" />
               </div>
-              <div style={{ fontSize: '0.65rem', color: '#9ca3af', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{s.label}</div>
             </div>
-          ))}
+
+            <div className="min-w-0 pt-1">
+              <div className="flex items-center gap-2.5 flex-wrap mb-1">
+                <h1 className="m-0 text-[var(--text-main)] text-2xl font-extrabold tracking-tight truncate">
+                  {displayName}
+                </h1>
+                <Pill variant={user?.role === 'seller' ? 'warning' : 'primary'}>
+                  {user?.role === 'seller' ? 'Seller Account' : user?.role === 'admin' ? 'Admin' : 'Buyer Account'}
+                </Pill>
+                {user?.role === 'seller' && profileData?.verification_status === 'VERIFIED' && (
+                  <Pill variant="success">
+                    <BadgeCheck className="w-3 h-3" /> Verified Seller
+                  </Pill>
+                )}
+              </div>
+
+              <p className="m-0 mb-2.5 text-[var(--text-muted)] text-sm flex items-center gap-1.5 truncate">
+                <Mail className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{user.email}</span>
+              </p>
+
+              <div className="flex gap-2 flex-wrap">
+                <Pill variant="success">
+                  <BadgeCheck className="w-3 h-3" /> Email Verified
+                </Pill>
+                {profileData?.phone ? (
+                  <Pill variant="primary">
+                    <Phone className="w-3 h-3" /> {maskPhone(profileData.phone)}
+                  </Pill>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleQuickComplete('info')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wide border bg-[var(--elevated)] text-[var(--text-muted)] border-[var(--border)] hover:border-[var(--primary)]/50 hover:text-[var(--text-main)] cursor-pointer transition-colors"
+                  >
+                    <Phone className="w-3 h-3" /> + Add Phone
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Stat Tiles */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
+            {stats.map(s => (
+              <button
+                key={s.label}
+                type="button"
+                onClick={() => setActiveTab(s.tab)}
+                className="flex items-center gap-3 px-4 py-3 rounded-xl bg-[var(--elevated)]/70 hover:bg-[var(--elevated)] border border-[var(--border)] hover:border-[var(--primary)]/40 cursor-pointer transition-all text-left group"
+              >
+                <div className={`w-9 h-9 rounded-lg ${s.bg} flex items-center justify-center shrink-0`}>
+                  {s.icon}
+                </div>
+                <div>
+                  <div className="text-lg font-extrabold text-[var(--text-main)] leading-none mb-1 group-hover:text-[var(--primary)] transition-colors">
+                    {s.value}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] font-bold uppercase tracking-wider whitespace-nowrap">
+                    {s.label}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* MAIN LAYOUT */}
-      <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: '1.25rem', alignItems: 'start' }}>
+      {/* ── MAIN GRID (Responsive Sidebar + Content) ──────────────────────── */}
+      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-6 items-start">
 
-        {/* SIDEBAR */}
-        <div style={{ background: 'rgba(17,24,39,0.7)', backdropFilter: 'blur(12px)', border: '1px solid rgba(55,65,81,0.6)', borderRadius: '1rem', padding: '1rem', position: 'sticky', top: '1rem' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-            {navItems.map(n => <TabBtn key={n.id} id={n.id} active={activeTab} label={n.label} icon={n.icon} onClick={setActiveTab} />)}
+        {/* SIDEBAR / MOBILE TABS */}
+        <aside className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-2.5 lg:sticky lg:top-24 shadow-sm">
+          <div className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0">
+            {navItems.map(n => {
+              const isActive = activeTab === n.id;
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => setActiveTab(n.id)}
+                  className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl border-none cursor-pointer text-sm whitespace-nowrap transition-all shrink-0 lg:w-full ${
+                    isActive
+                      ? 'bg-[var(--primary)]/15 text-[var(--primary)] font-bold shadow-sm'
+                      : 'bg-transparent text-[var(--text-muted)] font-medium hover:bg-[var(--elevated)] hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    {n.icon}
+                    <span>{n.label}</span>
+                  </span>
+                  {n.badge !== undefined && (
+                    <span
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                        isActive
+                          ? 'bg-[var(--primary)] text-white'
+                          : 'bg-[var(--elevated)] text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {n.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-        </div>
 
-        {/* CONTENT */}
+          {user?.role === 'seller' && (
+            <div className="hidden lg:block mt-3 pt-3 border-t border-[var(--border)]">
+              <Link
+                to="/create-auction"
+                className="flex items-center justify-center gap-2 w-full py-2.5 px-3 rounded-xl bg-[var(--primary)] hover:bg-[var(--primary-hover)] text-white text-xs font-bold no-underline shadow-md shadow-[var(--primary)]/20 transition-all"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Create New Auction
+              </Link>
+            </div>
+          )}
+        </aside>
+
+        {/* TAB CONTENT */}
         <AnimatePresence mode="wait">
-          <motion.div key={activeTab} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+          <motion.div
+            key={activeTab}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="min-w-0"
+          >
 
             {/* ── OVERVIEW ───────────────────────────────────────────── */}
             {activeTab === 'overview' && (
               <div>
-
-
                 {/* Profile Completion */}
-                <Section title="Complete Your Profile">
-                  <div style={{ marginBottom: '1rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-                      <span style={{ color: '#d1d5db', fontSize: '0.875rem', fontWeight: 600 }}>Profile Strength</span>
-                      <span style={{ color: '#a5b4fc', fontWeight: 700 }}>{pct}%</span>
-                    </div>
-                    <div style={{ height: '8px', background: 'rgba(55,65,81,0.6)', borderRadius: '4px', overflow: 'hidden' }}>
-                      <motion.div initial={{ width: 0 }} animate={{ width: `${pct}%` }} transition={{ duration: 0.8, ease: 'easeOut' }} style={{ height: '100%', background: 'linear-gradient(90deg,#4f46e5,#7c3aed)', borderRadius: '4px' }} />
+                <Section
+                  title="Complete Your Profile"
+                  subtitle="A complete profile builds trust and speeds up auction checkout"
+                  action={
+                    <span className="text-sm font-extrabold text-[var(--primary)] bg-[var(--primary)]/10 border border-[var(--primary)]/25 px-3 py-1 rounded-full">
+                      {pct}% Complete
+                    </span>
+                  }
+                >
+                  <div className="mb-4">
+                    <div className="h-2.5 bg-[var(--elevated)] rounded-full overflow-hidden border border-[var(--border)]">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ duration: 0.7, ease: 'easeOut' }}
+                        className="h-full bg-gradient-to-r from-indigo-500 via-purple-500 to-violet-500 rounded-full"
+                      />
                     </div>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {completionItems.map(item => (
-                      <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.85rem', color: item.done ? '#34d399' : '#9ca3af' }}>
-                        {item.done
-                          ? <Check style={{ width: '0.9rem', height: '0.9rem', color: '#34d399', flexShrink: 0 }} />
-                          : <div style={{ width: '0.9rem', height: '0.9rem', borderRadius: '50%', border: '2px solid #4b5563', flexShrink: 0 }} />}
-                        {item.label}
-                        {item.required && !item.done && <span style={{ color: '#f87171', fontSize: '0.65rem' }}>REQUIRED</span>}
-                      </div>
+                      <button
+                        key={item.label}
+                        type="button"
+                        disabled={item.done}
+                        onClick={() => !item.done && handleQuickComplete(item.targetTab)}
+                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left text-sm transition-all ${
+                          item.done
+                            ? 'bg-emerald-500/5 border-emerald-500/20 text-emerald-400 cursor-default'
+                            : 'bg-[var(--elevated)]/60 border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--primary)]/50 hover:text-[var(--text-main)] cursor-pointer'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 font-medium">
+                          {item.done ? (
+                            <span className="w-5 h-5 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0">
+                              <Check className="w-3 h-3 text-emerald-400" />
+                            </span>
+                          ) : (
+                            <span className="w-5 h-5 rounded-full border-2 border-[var(--border)] shrink-0" />
+                          )}
+                          <span>{item.label}</span>
+                        </span>
+                        {!item.done && <ChevronRight className="w-4 h-4 opacity-60 shrink-0" />}
+                      </button>
                     ))}
                   </div>
+
                   {pct < 100 && (
-                    <button onClick={() => setActiveTab('info')} style={{ marginTop: '1rem', padding: '0.6rem 1.25rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', border: 'none', borderRadius: '0.6rem', color: 'white', cursor: 'pointer', fontSize: '0.875rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      Complete Profile <ArrowRight style={{ width: '0.9rem', height: '0.9rem' }} />
+                    <button
+                      type="button"
+                      onClick={() => handleQuickComplete('info')}
+                      className="mt-4 px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] border-none rounded-xl text-white cursor-pointer text-sm font-bold inline-flex items-center gap-2 shadow-md shadow-[var(--primary)]/20 transition-all"
+                    >
+                      Complete Profile <ArrowRight className="w-4 h-4" />
                     </button>
                   )}
                 </Section>
 
                 {/* Quick active bids preview */}
-                {uniqueActiveBids.length > 0 && (
-                  <Section title="Active Bids" action={<button onClick={() => setActiveTab('bids')} style={{ background: 'transparent', border: 'none', color: '#818cf8', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>View All <ChevronRight style={{ width: '0.85rem', height: '0.85rem' }} /></button>}>
-                    {uniqueActiveBids.slice(0, 3).map(bid => (
-                      <div key={bid.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem', background: 'rgba(31,41,55,0.5)', borderRadius: '0.75rem', marginBottom: '0.6rem', gap: '0.75rem' }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <p style={{ margin: 0, color: '#e5e7eb', fontWeight: 600, fontSize: '0.875rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{bid.auction_title}</p>
-                          <p style={{ margin: '0.2rem 0 0', color: '#9ca3af', fontSize: '0.75rem' }}>Your bid: {fmt(bid.amount)}</p>
-                        </div>
-                        {Number(bid.amount) >= Number(bid.auction_current_highest_bid)
-                          ? <Pill color="#34d399">Winning</Pill>
-                          : <Pill color="#f87171">Outbid</Pill>}
-                      </div>
-                    ))}
-                  </Section>
-                )}
+                <Section
+                  title="Active Bids"
+                  subtitle="Live auctions you are currently participating in"
+                  action={
+                    uniqueActiveBids.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('bids')}
+                        className="bg-transparent border-none text-[var(--primary)] hover:underline cursor-pointer text-xs font-bold flex items-center gap-1"
+                      >
+                        View All ({uniqueActiveBids.length}) <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    )
+                  }
+                >
+                  {bidsLoading ? (
+                    <div className="flex justify-center py-8">
+                      <Loader2 className="w-7 h-7 text-[var(--primary)] animate-spin" />
+                    </div>
+                  ) : uniqueActiveBids.length === 0 ? (
+                    <EmptyState
+                      icon={<Gavel className="w-7 h-7 text-[var(--text-muted)]" />}
+                      title="No Active Bids Yet"
+                      subtitle="Place a bid on any live auction and track your real-time position right here."
+                      action={
+                        <Link
+                          to="/auctions"
+                          className="px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] rounded-xl text-white no-underline font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-[var(--primary)]/20"
+                        >
+                          Explore Auctions <ArrowRight className="w-4 h-4" />
+                        </Link>
+                      }
+                    />
+                  ) : (
+                    <div className="grid gap-3">
+                      {uniqueActiveBids.slice(0, 4).map(bid => {
+                        const isWinning = Number(bid.amount) >= Number(bid.auction_current_highest_bid);
+                        return (
+                          <Link
+                            key={bid.id}
+                            to={`/auction/${bid.auction_item}`}
+                            className={`flex items-center justify-between gap-4 p-3.5 rounded-xl border no-underline transition-all hover:translate-y-[-1px] ${
+                              isWinning
+                                ? 'bg-emerald-500/5 border-emerald-500/25 hover:border-emerald-500/50'
+                                : 'bg-[var(--elevated)]/60 border-[var(--border)] hover:border-[var(--primary)]/40'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <AuctionThumb src={bid.auction_image_url} alt={bid.auction_title} />
+                              <div className="min-w-0">
+                                <p className="m-0 text-[var(--text-main)] font-bold text-sm truncate">
+                                  {bid.auction_title}
+                                </p>
+                                <div className="flex items-center gap-3 flex-wrap mt-1 text-xs text-[var(--text-muted)]">
+                                  <span>
+                                    Your bid:{' '}
+                                    <strong className={isWinning ? 'text-emerald-400' : 'text-red-400'}>
+                                      {fmt(bid.amount)}
+                                    </strong>
+                                  </span>
+                                  <span>
+                                    Highest: <strong className="text-[var(--text-main)]">{fmt(bid.auction_current_highest_bid)}</strong>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Clock className="w-3 h-3" /> {timeLeft(bid.auction_end_time)}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              {isWinning ? (
+                                <Pill variant="success">
+                                  <Trophy className="w-3 h-3" /> Winning
+                                </Pill>
+                              ) : (
+                                <Pill variant="danger">Outbid</Pill>
+                              )}
+                              <ExternalLink className="w-4 h-4 text-[var(--text-muted)] hidden sm:block" />
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Section>
               </div>
             )}
 
             {/* ── PERSONAL INFO ───────────────────────────────────────── */}
             {activeTab === 'info' && (
-              <Section title="Personal Information" action={
-                !editingInfo
-                  ? <button onClick={() => setEditingInfo(true)} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 1rem', background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)', borderRadius: '0.6rem', color: '#a5b4fc', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}><Edit2 style={{ width: '0.8rem', height: '0.8rem' }} /> Edit</button>
-                  : <div style={{ display: 'flex', gap: '0.5rem' }}>
-                      <button onClick={() => setEditingInfo(false)} style={{ padding: '0.45rem 0.9rem', background: 'transparent', border: '1px solid rgba(75,85,99,0.5)', borderRadius: '0.6rem', color: '#9ca3af', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}>Cancel</button>
-                      <button onClick={saveInfo} disabled={infoSaving} style={{ padding: '0.45rem 0.9rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', border: 'none', borderRadius: '0.6rem', color: 'white', cursor: infoSaving ? 'not-allowed' : 'pointer', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.3rem', opacity: infoSaving ? 0.7 : 1 }}>
-                        {infoSaving ? <Loader2 style={{ width: '0.8rem', height: '0.8rem', animation: 'spin 1s linear infinite' }} /> : <Save style={{ width: '0.8rem', height: '0.8rem' }} />}
-                        Save
+              <Section
+                title="Personal Information"
+                subtitle="Manage your profile details and contact information"
+                action={
+                  !editingInfo ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditingInfo(true)}
+                      className="flex items-center gap-1.5 px-4 py-2 bg-[var(--primary)]/10 border border-[var(--primary)]/30 rounded-xl text-[var(--primary)] hover:bg-[var(--primary)]/20 cursor-pointer text-xs font-bold transition-colors"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" /> Edit Profile
+                    </button>
+                  ) : (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingInfo(false)}
+                        className="px-4 py-2 bg-transparent border border-[var(--border)] rounded-xl text-[var(--text-muted)] hover:text-[var(--text-main)] cursor-pointer text-xs font-semibold"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={saveInfo}
+                        disabled={infoSaving}
+                        className="px-4 py-2 bg-[var(--primary)] hover:bg-[var(--primary-hover)] border-none rounded-xl text-white cursor-pointer text-xs font-bold flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        {infoSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                        Save Changes
                       </button>
                     </div>
-              }>
+                  )
+                }
+              >
                 {profileLoading ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem' }}><Loader2 style={{ width: '2rem', height: '2rem', color: '#6366f1', animation: 'spin 1s linear infinite' }} /></div>
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="w-7 h-7 text-[var(--primary)] animate-spin" />
+                  </div>
                 ) : (
-                  <div style={{ display: 'grid', gap: '1rem' }}>
+                  <div className="grid gap-3">
                     {[
-                      { label: 'Username', value: profileData?.username, editable: false, icon: <User style={{ width: '0.9rem', height: '0.9rem' }} /> },
-                      { label: 'Email', value: profileData?.email, editable: false, icon: <Mail style={{ width: '0.9rem', height: '0.9rem' }} />, badge: <Pill color="#34d399"><BadgeCheck style={{ width: '0.6rem', height: '0.6rem' }} /> Verified</Pill> },
+                      {
+                        label: 'Username',
+                        value: profileData?.username,
+                        icon: <User className="w-4 h-4" />,
+                      },
+                      {
+                        label: 'Email',
+                        value: profileData?.email,
+                        icon: <Mail className="w-4 h-4" />,
+                        badge: (
+                          <Pill variant="success">
+                            <BadgeCheck className="w-3 h-3" /> Verified
+                          </Pill>
+                        ),
+                      },
                     ].map(f => (
-                      <div key={f.label} style={{ display: 'grid', gridTemplateColumns: '140px 1fr', alignItems: 'center', gap: '1rem', padding: '0.75rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.6rem' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#9ca3af', fontSize: '0.8rem', fontWeight: 600 }}>{f.icon}{f.label}</div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          <span style={{ color: '#e5e7eb', fontSize: '0.875rem' }}>{f.value || '—'}</span>
+                      <div
+                        key={f.label}
+                        className="grid grid-cols-1 sm:grid-cols-[160px_1fr] items-center gap-2 sm:gap-4 p-3.5 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl"
+                      >
+                        <div className="flex items-center gap-2 text-[var(--text-muted)] text-xs font-bold uppercase tracking-wider">
+                          {f.icon}
+                          {f.label}
+                        </div>
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <span className="text-[var(--text-main)] text-sm font-medium">{f.value || '—'}</span>
                           {f.badge}
                         </div>
                       </div>
                     ))}
 
-                    {/* Editable: first name */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', alignItems: 'center', gap: '1rem', padding: '0.75rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.6rem' }}>
-                      <span style={{ color: '#9ca3af', fontSize: '0.8rem', fontWeight: 600 }}>First Name</span>
-                      {editingInfo
-                        ? <input value={infoForm.first_name} onChange={e => setInfoForm(f => ({ ...f, first_name: e.target.value }))} style={{ padding: '0.4rem 0.7rem', background: 'rgba(17,24,39,0.7)', border: '1px solid rgba(99,102,241,0.4)', borderRadius: '0.5rem', color: 'white', fontSize: '0.875rem', outline: 'none', width: '100%', boxSizing: 'border-box' }} />
-                        : <span style={{ color: '#e5e7eb', fontSize: '0.875rem' }}>{profileData?.first_name || <span style={{ color: '#6b7280' }}>Not set</span>}</span>}
+                    {/* First name */}
+                    <div className="grid grid-cols-1 sm:grid-cols-[160px_1fr] items-center gap-2 sm:gap-4 p-3.5 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl">
+                      <span className="text-[var(--text-muted)] text-xs font-bold uppercase tracking-wider">First Name</span>
+                      {editingInfo ? (
+                        <input
+                          className={inputClass}
+                          value={infoForm.first_name}
+                          onChange={e => setInfoForm(f => ({ ...f, first_name: e.target.value }))}
+                          placeholder="Enter first name"
+                        />
+                      ) : (
+                        <span className="text-[var(--text-main)] text-sm">
+                          {profileData?.first_name || <span className="text-[var(--text-muted)] italic">Not set</span>}
+                        </span>
+                      )}
                     </div>
 
                     {/* Last name */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', alignItems: 'center', gap: '1rem', padding: '0.75rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.6rem' }}>
-                      <span style={{ color: '#9ca3af', fontSize: '0.8rem', fontWeight: 600 }}>Last Name</span>
-                      {editingInfo
-                        ? <input value={infoForm.last_name} onChange={e => setInfoForm(f => ({ ...f, last_name: e.target.value }))} style={{ padding: '0.4rem 0.7rem', background: 'rgba(17,24,39,0.7)', border: '1px solid rgba(99,102,241,0.4)', borderRadius: '0.5rem', color: 'white', fontSize: '0.875rem', outline: 'none', width: '100%', boxSizing: 'border-box' }} />
-                        : <span style={{ color: '#e5e7eb', fontSize: '0.875rem' }}>{profileData?.last_name || <span style={{ color: '#6b7280' }}>Not set</span>}</span>}
+                    <div className="grid grid-cols-1 sm:grid-cols-[160px_1fr] items-center gap-2 sm:gap-4 p-3.5 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl">
+                      <span className="text-[var(--text-muted)] text-xs font-bold uppercase tracking-wider">Last Name</span>
+                      {editingInfo ? (
+                        <input
+                          className={inputClass}
+                          value={infoForm.last_name}
+                          onChange={e => setInfoForm(f => ({ ...f, last_name: e.target.value }))}
+                          placeholder="Enter last name"
+                        />
+                      ) : (
+                        <span className="text-[var(--text-main)] text-sm">
+                          {profileData?.last_name || <span className="text-[var(--text-muted)] italic">Not set</span>}
+                        </span>
+                      )}
                     </div>
 
                     {/* Phone */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', alignItems: 'center', gap: '1rem', padding: '0.75rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.6rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: '#9ca3af', fontSize: '0.8rem', fontWeight: 600 }}><Phone style={{ width: '0.9rem', height: '0.9rem' }} />Phone</div>
-                      {editingInfo
-                        ? <input value={infoForm.phone} onChange={e => setInfoForm(f => ({ ...f, phone: e.target.value }))} placeholder="+91 XXXXX XXXXX" style={{ padding: '0.4rem 0.7rem', background: 'rgba(17,24,39,0.7)', border: '1px solid rgba(99,102,241,0.4)', borderRadius: '0.5rem', color: 'white', fontSize: '0.875rem', outline: 'none', width: '100%', boxSizing: 'border-box' }} />
-                        : <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <span style={{ color: '#e5e7eb', fontSize: '0.875rem' }}>{profileData?.phone ? maskPhone(profileData.phone) : <span style={{ color: '#6b7280' }}>Not added</span>}</span>
-                            {!profileData?.phone && <Pill color="#6b7280">Not Verified</Pill>}
-                          </div>}
+                    <div className="grid grid-cols-1 sm:grid-cols-[160px_1fr] items-center gap-2 sm:gap-4 p-3.5 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl">
+                      <div className="flex items-center gap-2 text-[var(--text-muted)] text-xs font-bold uppercase tracking-wider">
+                        <Phone className="w-4 h-4" /> Phone
+                      </div>
+                      {editingInfo ? (
+                        <input
+                          className={inputClass}
+                          value={infoForm.phone}
+                          onChange={e => setInfoForm(f => ({ ...f, phone: e.target.value }))}
+                          placeholder="+91 XXXXX XXXXX"
+                        />
+                      ) : (
+                        <div className="flex items-center gap-2.5 flex-wrap">
+                          <span className="text-[var(--text-main)] text-sm">
+                            {profileData?.phone ? maskPhone(profileData.phone) : <span className="text-[var(--text-muted)] italic">Not added</span>}
+                          </span>
+                          {!profileData?.phone && <Pill variant="muted">Not Added</Pill>}
+                        </div>
+                      )}
                     </div>
 
                     {/* Role */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', alignItems: 'center', gap: '1rem', padding: '0.75rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.6rem' }}>
-                      <span style={{ color: '#9ca3af', fontSize: '0.8rem', fontWeight: 600 }}>Account Type</span>
-                      <Pill color={user?.role === 'seller' ? '#f59e0b' : '#818cf8'}>
-                        {user?.role === 'seller' ? 'Seller' : 'Buyer'}
-                      </Pill>
+                    <div className="grid grid-cols-1 sm:grid-cols-[160px_1fr] items-center gap-2 sm:gap-4 p-3.5 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl">
+                      <span className="text-[var(--text-muted)] text-xs font-bold uppercase tracking-wider">Account Type</span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Pill variant={user?.role === 'seller' ? 'warning' : 'primary'}>
+                          {user?.role === 'seller' ? 'Seller' : user?.role === 'admin' ? 'Admin' : 'Buyer'}
+                        </Pill>
+                        {user?.role === 'seller' && profileData?.verification_status && (
+                          <Pill variant={profileData.verification_status === 'VERIFIED' ? 'success' : 'muted'}>
+                            {profileData.verification_status}
+                          </Pill>
+                        )}
+                      </div>
                     </div>
 
                     {/* Avatar URL */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', alignItems: 'center', gap: '1rem', padding: '0.75rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.6rem' }}>
-                      <span style={{ color: '#9ca3af', fontSize: '0.8rem', fontWeight: 600 }}>Avatar URL</span>
-                      {editingInfo
-                        ? <input value={infoForm.avatar_url} onChange={e => setInfoForm(f => ({ ...f, avatar_url: e.target.value }))} placeholder="https://example.com/avatar.jpg" style={{ padding: '0.4rem 0.7rem', background: 'rgba(17,24,39,0.7)', border: '1px solid rgba(99,102,241,0.4)', borderRadius: '0.5rem', color: 'white', fontSize: '0.875rem', outline: 'none', width: '100%', boxSizing: 'border-box' }} />
-                        : <span style={{ color: '#e5e7eb', fontSize: '0.875rem' }}>{profileData?.avatar_url ? 'Set (Custom URL)' : <span style={{ color: '#6b7280' }}>Not set</span>}</span>}
+                    <div className="grid grid-cols-1 sm:grid-cols-[160px_1fr] items-center gap-2 sm:gap-4 p-3.5 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl">
+                      <span className="text-[var(--text-muted)] text-xs font-bold uppercase tracking-wider">Avatar URL</span>
+                      {editingInfo ? (
+                        <input
+                          className={inputClass}
+                          value={infoForm.avatar_url}
+                          onChange={e => setInfoForm(f => ({ ...f, avatar_url: e.target.value }))}
+                          placeholder="https://example.com/avatar.jpg"
+                        />
+                      ) : (
+                        <span className="text-[var(--text-main)] text-sm">
+                          {profileData?.avatar_url ? 'Custom avatar set' : <span className="text-[var(--text-muted)] italic">Default initial avatar</span>}
+                        </span>
+                      )}
                     </div>
 
                     {!editingInfo && (
-                      <div style={{ padding: '0.75rem', background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)', borderRadius: '0.6rem', fontSize: '0.8rem', color: '#93c5fd', display: 'flex', alignItems: 'flex-start', gap: '0.5rem' }}>
-                        <AlertCircle style={{ width: '0.9rem', height: '0.9rem', flexShrink: 0, marginTop: '0.05rem' }} />
-                        Phone numbers are masked for privacy and never shared publicly.
+                      <div className="p-3.5 bg-blue-500/10 border border-blue-500/20 rounded-xl text-xs text-blue-300 flex items-center gap-2.5 mt-1">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>Phone numbers are masked for privacy and never shared publicly.</span>
                       </div>
                     )}
                   </div>
@@ -601,41 +1104,125 @@ export const ProfilePage: React.FC = () => {
 
             {/* ── ADDRESSES ───────────────────────────────────────────── */}
             {activeTab === 'addresses' && (
-              <Section title="My Delivery Addresses" action={
-                !showAddrForm && !editingAddr && (
-                  <button onClick={() => setShowAddrForm(true)} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.45rem 1rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', border: 'none', borderRadius: '0.6rem', color: 'white', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700 }}>
-                    <Plus style={{ width: '0.85rem', height: '0.85rem' }} /> Add Address
-                  </button>
-                )
-              }>
-                {(showAddrForm || editingAddr) ? (
+              <Section
+                title="My Delivery Addresses"
+                subtitle="Saved addresses for fast checkout when you win an auction"
+                action={
+                  !showAddrForm && !editingAddr && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddrForm(true)}
+                      className="flex items-center gap-1.5 px-4 py-2 bg-[var(--primary)] hover:bg-[var(--primary-hover)] border-none rounded-xl text-white cursor-pointer text-xs font-bold shadow-md shadow-[var(--primary)]/20 transition-all"
+                    >
+                      <Plus className="w-4 h-4" /> Add Address
+                    </button>
+                  )
+                }
+              >
+                {showAddrForm || editingAddr ? (
                   <div>
-                    <h4 style={{ color: '#d1d5db', marginBottom: '1rem', fontWeight: 700 }}>{editingAddr ? 'Edit Address' : 'New Address'}</h4>
-                    <AddressForm initial={editingAddr || undefined} onSave={saveAddress} onCancel={() => { setShowAddrForm(false); setEditingAddr(null); }} />
+                    <h4 className="text-[var(--text-main)] mb-4 font-bold text-sm">
+                      {editingAddr ? 'Edit Delivery Address' : 'Add New Delivery Address'}
+                    </h4>
+                    <AddressForm
+                      initial={editingAddr || undefined}
+                      onSave={saveAddress}
+                      onCancel={() => {
+                        setShowAddrForm(false);
+                        setEditingAddr(null);
+                      }}
+                    />
                   </div>
                 ) : addrLoading ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem' }}><Loader2 style={{ width: '2rem', height: '2rem', color: '#6366f1', animation: 'spin 1s linear infinite' }} /></div>
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="w-7 h-7 text-[var(--primary)] animate-spin" />
+                  </div>
                 ) : addresses.length === 0 ? (
-                  <EmptyState icon={<MapPin style={{ width: '1.75rem', height: '1.75rem', color: '#6b7280' }} />} title="No Delivery Address" subtitle="Add an address to make future deliveries easier." action={<button onClick={() => setShowAddrForm(true)} style={{ padding: '0.65rem 1.25rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', border: 'none', borderRadius: '0.75rem', color: 'white', cursor: 'pointer', fontWeight: 700, fontSize: '0.875rem' }}>Add Address</button>} />
+                  <EmptyState
+                    icon={<MapPin className="w-7 h-7 text-[var(--text-muted)]" />}
+                    title="No Delivery Address"
+                    subtitle="Add a delivery address so you can claim and pay for won auctions immediately."
+                    action={
+                      <button
+                        type="button"
+                        onClick={() => setShowAddrForm(true)}
+                        className="px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] border-none rounded-xl text-white cursor-pointer font-bold text-sm shadow-md shadow-[var(--primary)]/20"
+                      >
+                        Add Address
+                      </button>
+                    }
+                  />
                 ) : (
-                  <div style={{ display: 'grid', gap: '1rem' }}>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {addresses.map(addr => (
-                      <div key={addr.id} style={{ padding: '1.25rem', background: 'rgba(31,41,55,0.5)', border: `1px solid ${addr.is_default ? 'rgba(99,102,241,0.5)' : 'rgba(55,65,81,0.5)'}`, borderRadius: '0.875rem', position: 'relative' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
-                          <Pill color={addr.address_type === 'home' ? '#818cf8' : addr.address_type === 'work' ? '#34d399' : '#fbbf24'}>
-                            {addrTypeIcon(addr.address_type)} {addr.address_type}
-                          </Pill>
-                          {addr.is_default && <Pill color="#34d399"><Check style={{ width: '0.6rem', height: '0.6rem' }} /> Default</Pill>}
+                      <div
+                        key={addr.id}
+                        className={`p-4 rounded-xl border transition-all flex flex-col justify-between ${
+                          addr.is_default
+                            ? 'bg-[var(--primary)]/5 border-[var(--primary)]/40'
+                            : 'bg-[var(--elevated)]/50 border-[var(--border)]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 mb-3 flex-wrap">
+                            <Pill
+                              variant={
+                                addr.address_type === 'home'
+                                  ? 'primary'
+                                  : addr.address_type === 'work'
+                                  ? 'success'
+                                  : 'warning'
+                              }
+                            >
+                              {addrTypeIcon(addr.address_type)} {addr.address_type}
+                            </Pill>
+                            {addr.is_default && (
+                              <Pill variant="success">
+                                <Check className="w-3 h-3" /> Default
+                              </Pill>
+                            )}
+                          </div>
+                          <p className="m-0 mb-1 text-[var(--text-main)] font-bold text-sm">{addr.full_name}</p>
+                          <p className="m-0 text-[var(--text-muted)] text-xs leading-relaxed">
+                            {addr.address_line_1}
+                            {addr.address_line_2 ? `, ${addr.address_line_2}` : ''}
+                          </p>
+                          <p className="m-0 text-[var(--text-muted)] text-xs leading-relaxed">
+                            {addr.city}, {addr.state} — {addr.postal_code}
+                          </p>
+                          <p className="m-0 mb-3 text-[var(--text-muted)] text-xs">{addr.country}</p>
+                          <p className="m-0 mb-4 text-[var(--text-muted)] text-xs flex items-center gap-1.5">
+                            <Phone className="w-3.5 h-3.5" /> {maskPhone(addr.phone)}
+                          </p>
                         </div>
-                        <p style={{ margin: '0 0 0.2rem', color: '#e5e7eb', fontWeight: 700 }}>{addr.full_name}</p>
-                        <p style={{ margin: '0 0 0.1rem', color: '#9ca3af', fontSize: '0.85rem' }}>{addr.address_line_1}{addr.address_line_2 ? `, ${addr.address_line_2}` : ''}</p>
-                        <p style={{ margin: '0 0 0.1rem', color: '#9ca3af', fontSize: '0.85rem' }}>{addr.city}, {addr.state} — {addr.postal_code}</p>
-                        <p style={{ margin: '0 0 0.75rem', color: '#9ca3af', fontSize: '0.85rem' }}>{addr.country}</p>
-                        <p style={{ margin: '0 0 0.75rem', color: '#9ca3af', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}><Phone style={{ width: '0.75rem', height: '0.75rem' }} />{maskPhone(addr.phone)}</p>
-                        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-                          {!addr.is_default && <button onClick={() => setDefault(addr)} style={{ padding: '0.35rem 0.85rem', background: 'rgba(99,102,241,0.12)', border: '1px solid rgba(99,102,241,0.3)', borderRadius: '0.5rem', color: '#a5b4fc', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600 }}>Set Default</button>}
-                          <button onClick={() => { setEditingAddr(addr); setShowAddrForm(false); }} style={{ padding: '0.35rem 0.85rem', background: 'rgba(55,65,81,0.4)', border: '1px solid rgba(75,85,99,0.4)', borderRadius: '0.5rem', color: '#d1d5db', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}><Edit2 style={{ width: '0.7rem', height: '0.7rem' }} />Edit</button>
-                          <button onClick={() => deleteAddress(addr.id)} style={{ padding: '0.35rem 0.85rem', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', color: '#f87171', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}><Trash2 style={{ width: '0.7rem', height: '0.7rem' }} />Remove</button>
+
+                        <div className="flex gap-2 flex-wrap pt-2 border-t border-[var(--border)]">
+                          {!addr.is_default && (
+                            <button
+                              type="button"
+                              onClick={() => setDefault(addr)}
+                              className="px-3 py-1.5 bg-[var(--primary)]/10 border border-[var(--primary)]/30 rounded-lg text-[var(--primary)] cursor-pointer text-xs font-semibold hover:bg-[var(--primary)]/20 transition-colors"
+                            >
+                              Set Default
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAddr(addr);
+                              setShowAddrForm(false);
+                            }}
+                            className="px-3 py-1.5 bg-[var(--elevated)] border border-[var(--border)] rounded-lg text-[var(--text-main)] cursor-pointer text-xs font-semibold flex items-center gap-1 hover:border-[var(--primary)]/40 transition-colors"
+                          >
+                            <Edit2 className="w-3 h-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteAddress(addr.id)}
+                            className="px-3 py-1.5 bg-red-500/10 border border-red-500/25 rounded-lg text-red-400 cursor-pointer text-xs font-semibold flex items-center gap-1 hover:bg-red-500/20 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" /> Remove
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -646,33 +1233,77 @@ export const ProfilePage: React.FC = () => {
 
             {/* ── ACTIVE BIDS ─────────────────────────────────────────── */}
             {activeTab === 'bids' && (
-              <Section title="Active Bids">
+              <Section title="Active Bids" subtitle="Your current highest bids on live and upcoming auctions">
                 {bidsLoading ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem' }}><Loader2 style={{ width: '2rem', height: '2rem', color: '#6366f1', animation: 'spin 1s linear infinite' }} /></div>
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="w-7 h-7 text-[var(--primary)] animate-spin" />
+                  </div>
                 ) : uniqueActiveBids.length === 0 ? (
-                  <EmptyState icon={<Gavel style={{ width: '1.75rem', height: '1.75rem', color: '#6b7280' }} />} title="No Active Bids" subtitle="You haven't placed any active bids yet. Head to the auctions page to start bidding!" action={<Link to="/auctions" style={{ padding: '0.65rem 1.25rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', borderRadius: '0.75rem', color: 'white', textDecoration: 'none', fontWeight: 700, fontSize: '0.875rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>Explore Auctions <ArrowRight style={{ width: '0.9rem', height: '0.9rem' }} /></Link>} />
+                  <EmptyState
+                    icon={<Gavel className="w-7 h-7 text-[var(--text-muted)]" />}
+                    title="No Active Bids"
+                    subtitle="You haven't placed any active bids yet. Head to the auctions page to start bidding!"
+                    action={
+                      <Link
+                        to="/auctions"
+                        className="px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] rounded-xl text-white no-underline font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-[var(--primary)]/20"
+                      >
+                        Explore Auctions <ArrowRight className="w-4 h-4" />
+                      </Link>
+                    }
+                  />
                 ) : (
-                  <div style={{ display: 'grid', gap: '1rem' }}>
+                  <div className="grid gap-3">
                     {uniqueActiveBids.map(bid => {
                       const isWinning = Number(bid.amount) >= Number(bid.auction_current_highest_bid);
                       return (
-                        <div key={bid.id} style={{ display: 'grid', gridTemplateColumns: '60px 1fr auto', gap: '1rem', alignItems: 'center', padding: '1.1rem', background: 'rgba(31,41,55,0.5)', border: `1px solid ${isWinning ? 'rgba(52,211,153,0.3)' : 'rgba(248,113,113,0.2)'}`, borderRadius: '0.875rem' }}>
-                          <div style={{ width: '60px', height: '60px', borderRadius: '0.6rem', background: 'rgba(55,65,81,0.5)', overflow: 'hidden', flexShrink: 0 }}>
-                            {bid.auction_image_url
-                              ? <img src={bid.auction_image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
-                              : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Package style={{ color: '#6b7280', width: '1.5rem', height: '1.5rem' }} /></div>}
-                          </div>
-                          <div>
-                            <p style={{ margin: '0 0 0.3rem', color: '#e5e7eb', fontWeight: 700, fontSize: '0.925rem' }}>{bid.auction_title}</p>
-                            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', fontSize: '0.8rem' }}>
-                              <span style={{ color: '#9ca3af' }}>Current: <strong style={{ color: '#f3f4f6' }}>{fmt(bid.auction_current_highest_bid)}</strong></span>
-                              <span style={{ color: '#9ca3af' }}>Your bid: <strong style={{ color: isWinning ? '#34d399' : '#f87171' }}>{fmt(bid.amount)}</strong></span>
-                              <span style={{ color: '#9ca3af', display: 'flex', alignItems: 'center', gap: '0.3rem' }}><Clock style={{ width: '0.75rem', height: '0.75rem' }} />{timeLeft(bid.auction_end_time)}</span>
+                        <div
+                          key={bid.id}
+                          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border ${
+                            isWinning
+                              ? 'bg-emerald-500/5 border-emerald-500/25'
+                              : 'bg-[var(--elevated)]/50 border-red-500/20'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <AuctionThumb src={bid.auction_image_url} alt={bid.auction_title} />
+                            <div className="min-w-0">
+                              <p className="m-0 mb-1 text-[var(--text-main)] font-bold text-sm truncate">
+                                {bid.auction_title}
+                              </p>
+                              <div className="flex gap-3.5 flex-wrap text-xs text-[var(--text-muted)]">
+                                <span>
+                                  Current: <strong className="text-[var(--text-main)]">{fmt(bid.auction_current_highest_bid)}</strong>
+                                </span>
+                                <span>
+                                  Your bid:{' '}
+                                  <strong className={isWinning ? 'text-emerald-400' : 'text-red-400'}>
+                                    {fmt(bid.amount)}
+                                  </strong>
+                                </span>
+                                <span className="flex items-center gap-1">
+                                  <Clock className="w-3 h-3" /> {timeLeft(bid.auction_end_time)}
+                                </span>
+                              </div>
                             </div>
                           </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
-                            {isWinning ? <Pill color="#34d399"><Trophy style={{ width: '0.65rem', height: '0.65rem' }} /> Winning</Pill> : <Pill color="#f87171"><TrendingUp style={{ width: '0.65rem', height: '0.65rem' }} /> Outbid</Pill>}
-                            <Link to={`/auction/${bid.auction_item}`} style={{ padding: '0.35rem 0.85rem', background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)', borderRadius: '0.5rem', color: '#a5b4fc', textDecoration: 'none', fontSize: '0.75rem', fontWeight: 600 }}>View</Link>
+
+                          <div className="flex items-center sm:flex-col sm:items-end justify-between gap-2 shrink-0">
+                            {isWinning ? (
+                              <Pill variant="success">
+                                <Trophy className="w-3 h-3" /> Winning
+                              </Pill>
+                            ) : (
+                              <Pill variant="danger">
+                                <TrendingUp className="w-3 h-3" /> Outbid
+                              </Pill>
+                            )}
+                            <Link
+                              to={`/auction/${bid.auction_item}`}
+                              className="px-3.5 py-1.5 bg-[var(--primary)]/10 border border-[var(--primary)]/30 rounded-lg text-[var(--primary)] no-underline text-xs font-bold hover:bg-[var(--primary)]/20 transition-colors"
+                            >
+                              View Auction →
+                            </Link>
                           </div>
                         </div>
                       );
@@ -684,41 +1315,86 @@ export const ProfilePage: React.FC = () => {
 
             {/* ── BID HISTORY ─────────────────────────────────────────── */}
             {activeTab === 'history' && (
-              <Section title="Bid History">
-                {/* Filter pills */}
-                <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+              <Section title="Bid History" subtitle="Complete timeline of every bid you have placed">
+                <div className="flex gap-2 mb-4 flex-wrap">
                   {(['all', 'active', 'won', 'outbid'] as const).map(f => (
-                    <button key={f} onClick={() => setHistoryFilter(f)} style={{ padding: '0.35rem 0.9rem', borderRadius: '9999px', border: `1px solid ${historyFilter === f ? 'rgba(99,102,241,0.5)' : 'rgba(75,85,99,0.4)'}`, background: historyFilter === f ? 'rgba(99,102,241,0.15)' : 'transparent', color: historyFilter === f ? '#a5b4fc' : '#9ca3af', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, textTransform: 'capitalize' }}>
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setHistoryFilter(f)}
+                      className={`px-3.5 py-1.5 rounded-full border cursor-pointer text-xs font-bold capitalize transition-all ${
+                        historyFilter === f
+                          ? 'bg-[var(--primary)]/15 border-[var(--primary)]/50 text-[var(--primary)]'
+                          : 'bg-transparent border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                      }`}
+                    >
                       {f}
                     </button>
                   ))}
                 </div>
+
                 {bidsLoading ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem' }}><Loader2 style={{ width: '2rem', height: '2rem', color: '#6366f1', animation: 'spin 1s linear infinite' }} /></div>
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="w-7 h-7 text-[var(--primary)] animate-spin" />
+                  </div>
                 ) : filteredHistory.length === 0 ? (
-                  <EmptyState icon={<Clock style={{ width: '1.75rem', height: '1.75rem', color: '#6b7280' }} />} title="No Bid History" subtitle="Your complete bidding history will appear here." />
+                  <EmptyState
+                    icon={<Clock className="w-7 h-7 text-[var(--text-muted)]" />}
+                    title="No Bid History"
+                    subtitle="Your complete bidding history will appear here."
+                  />
                 ) : (
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
+                  <div className="grid gap-2.5">
                     {filteredHistory.map(bid => {
                       const ended = bid.auction_status === 'ended';
                       const isWinning = Number(bid.amount) >= Number(bid.auction_current_highest_bid);
-                      let statusColor = '#818cf8'; let statusLabel = 'Active';
-                      if (ended && isWinning) { statusColor = '#fbbf24'; statusLabel = 'Won'; }
-                      else if (ended && !isWinning) { statusColor = '#6b7280'; statusLabel = 'Lost'; }
-                      else if (!isWinning) { statusColor = '#f87171'; statusLabel = 'Outbid'; }
+                      let statusVariant: PillVariant = 'primary';
+                      let statusLabel = 'Active';
+                      if (ended && isWinning) {
+                        statusVariant = 'warning';
+                        statusLabel = 'Won';
+                      } else if (ended && !isWinning) {
+                        statusVariant = 'muted';
+                        statusLabel = 'Lost';
+                      } else if (!isWinning) {
+                        statusVariant = 'danger';
+                        statusLabel = 'Outbid';
+                      }
+
                       return (
-                        <div key={bid.id} style={{ display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: '1rem', padding: '0.9rem 1rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.75rem', border: '1px solid rgba(55,65,81,0.4)' }}>
-                          <div>
-                            <p style={{ margin: '0 0 0.2rem', color: '#e5e7eb', fontWeight: 600, fontSize: '0.875rem' }}>{bid.auction_title}</p>
-                            <div style={{ display: 'flex', gap: '1rem', fontSize: '0.78rem', color: '#9ca3af', flexWrap: 'wrap' }}>
-                              <span>Bid: <strong style={{ color: '#f3f4f6' }}>{fmt(bid.amount)}</strong></span>
-                              <span>Current: <strong>{fmt(bid.auction_current_highest_bid)}</strong></span>
-                              <span>{new Date(bid.timestamp).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                        <div
+                          key={bid.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-[var(--elevated)]/40 rounded-xl border border-[var(--border)]"
+                        >
+                          <div className="min-w-0">
+                            <p className="m-0 mb-1 text-[var(--text-main)] font-semibold text-sm truncate">
+                              {bid.auction_title}
+                            </p>
+                            <div className="flex gap-3.5 text-xs text-[var(--text-muted)] flex-wrap">
+                              <span>
+                                Bid: <strong className="text-[var(--text-main)]">{fmt(bid.amount)}</strong>
+                              </span>
+                              <span>
+                                Current: <strong className="text-[var(--text-main)]">{fmt(bid.auction_current_highest_bid)}</strong>
+                              </span>
+                              <span>
+                                {new Date(bid.timestamp).toLocaleDateString('en-IN', {
+                                  day: '2-digit',
+                                  month: 'short',
+                                  year: 'numeric',
+                                })}
+                              </span>
                             </div>
                           </div>
-                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.4rem' }}>
-                            <Pill color={statusColor}>{statusLabel}</Pill>
-                            <Link to={`/auction/${bid.auction_item}`} style={{ color: '#818cf8', fontSize: '0.72rem', textDecoration: 'none', fontWeight: 600 }}>View →</Link>
+
+                          <div className="flex items-center sm:flex-col sm:items-end justify-between gap-1.5 shrink-0">
+                            <Pill variant={statusVariant}>{statusLabel}</Pill>
+                            <Link
+                              to={`/auction/${bid.auction_item}`}
+                              className="text-[var(--primary)] text-xs no-underline font-bold hover:underline"
+                            >
+                              View →
+                            </Link>
                           </div>
                         </div>
                       );
@@ -730,28 +1406,57 @@ export const ProfilePage: React.FC = () => {
 
             {/* ── WON AUCTIONS ────────────────────────────────────────── */}
             {activeTab === 'won' && (
-              <Section title="Auctions Won">
+              <Section title="Auctions Won" subtitle="Auctions where you finished with the highest bid">
                 {bidsLoading ? (
-                  <div style={{ display: 'flex', justifyContent: 'center', padding: '2rem' }}><Loader2 style={{ width: '2rem', height: '2rem', color: '#6366f1', animation: 'spin 1s linear infinite' }} /></div>
+                  <div className="flex justify-center py-8">
+                    <Loader2 className="w-7 h-7 text-[var(--primary)] animate-spin" />
+                  </div>
                 ) : wonBids.length === 0 ? (
-                  <EmptyState icon={<Trophy style={{ width: '1.75rem', height: '1.75rem', color: '#6b7280' }} />} title="No Auctions Won Yet" subtitle="Win an auction by placing the highest bid before it closes. Keep bidding!" action={<Link to="/auctions" style={{ padding: '0.65rem 1.25rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', borderRadius: '0.75rem', color: 'white', textDecoration: 'none', fontWeight: 700, fontSize: '0.875rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>Explore Auctions <ArrowRight style={{ width: '0.9rem', height: '0.9rem' }} /></Link>} />
+                  <EmptyState
+                    icon={<Trophy className="w-7 h-7 text-[var(--text-muted)]" />}
+                    title="No Auctions Won Yet"
+                    subtitle="Win an auction by placing the highest bid before it closes. Keep bidding!"
+                    action={
+                      <Link
+                        to="/auctions"
+                        className="px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] rounded-xl text-white no-underline font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-[var(--primary)]/20"
+                      >
+                        Explore Auctions <ArrowRight className="w-4 h-4" />
+                      </Link>
+                    }
+                  />
                 ) : (
-                  <div style={{ display: 'grid', gap: '1rem' }}>
+                  <div className="grid gap-3">
                     {wonBids.map(bid => (
-                      <div key={bid.id} style={{ display: 'grid', gridTemplateColumns: '60px 1fr auto', gap: '1rem', alignItems: 'center', padding: '1.1rem', background: 'rgba(31,41,55,0.5)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: '0.875rem' }}>
-                        <div style={{ width: '60px', height: '60px', borderRadius: '0.6rem', background: 'rgba(55,65,81,0.5)', overflow: 'hidden' }}>
-                          {bid.auction_image_url ? <img src={bid.auction_image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Package style={{ color: '#6b7280', width: '1.5rem', height: '1.5rem' }} /></div>}
-                        </div>
-                        <div>
-                          <p style={{ margin: '0 0 0.3rem', color: '#e5e7eb', fontWeight: 700 }}>{bid.auction_title}</p>
-                          <div style={{ display: 'flex', gap: '1rem', fontSize: '0.8rem', color: '#9ca3af' }}>
-                            <span>Winning bid: <strong style={{ color: '#fbbf24' }}>{fmt(bid.amount)}</strong></span>
-                            <span>Ended: {new Date(bid.auction_end_time).toLocaleDateString('en-IN')}</span>
+                      <div
+                        key={bid.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-amber-500/5 border border-amber-500/25 rounded-xl"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <AuctionThumb src={bid.auction_image_url} alt={bid.auction_title} />
+                          <div className="min-w-0">
+                            <p className="m-0 mb-1 text-[var(--text-main)] font-bold text-sm truncate">
+                              {bid.auction_title}
+                            </p>
+                            <div className="flex gap-3.5 flex-wrap text-xs text-[var(--text-muted)]">
+                              <span>
+                                Winning bid: <strong className="text-amber-400">{fmt(bid.amount)}</strong>
+                              </span>
+                              <span>Ended: {new Date(bid.auction_end_time).toLocaleDateString('en-IN')}</span>
+                            </div>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
-                          <Pill color="#fbbf24"><Trophy style={{ width: '0.65rem', height: '0.65rem' }} /> Won</Pill>
-                          <Link to={`/auction/${bid.auction_item}`} style={{ padding: '0.35rem 0.85rem', background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)', borderRadius: '0.5rem', color: '#a5b4fc', textDecoration: 'none', fontSize: '0.75rem', fontWeight: 600 }}>View</Link>
+
+                        <div className="flex items-center sm:flex-col sm:items-end justify-between gap-2 shrink-0">
+                          <Pill variant="warning">
+                            <Trophy className="w-3 h-3" /> Won
+                          </Pill>
+                          <Link
+                            to={`/auction/${bid.auction_item}`}
+                            className="px-3.5 py-1.5 bg-[var(--primary)]/10 border border-[var(--primary)]/30 rounded-lg text-[var(--primary)] no-underline text-xs font-bold hover:bg-[var(--primary)]/20 transition-colors"
+                          >
+                            View & Claim →
+                          </Link>
                         </div>
                       </div>
                     ))}
@@ -762,26 +1467,59 @@ export const ProfilePage: React.FC = () => {
 
             {/* ── WATCHLIST ────────────────────────────────────────────── */}
             {activeTab === 'watchlist' && (
-              <Section title="My Watchlist">
+              <Section title="My Watchlist" subtitle="Saved items for quick bidding access">
                 {watchedAuctions.length === 0 ? (
-                  <EmptyState icon={<Heart style={{ width: '1.75rem', height: '1.75rem', color: '#6b7280' }} />} title="Your Watchlist Is Empty" subtitle="Tap the heart icon on any auction card to save it here for quick access." action={<Link to="/auctions" style={{ padding: '0.65rem 1.25rem', background: 'linear-gradient(135deg,#4f46e5,#7c3aed)', borderRadius: '0.75rem', color: 'white', textDecoration: 'none', fontWeight: 700, fontSize: '0.875rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>Explore Auctions <ArrowRight style={{ width: '0.9rem', height: '0.9rem' }} /></Link>} />
+                  <EmptyState
+                    icon={<Heart className="w-7 h-7 text-[var(--text-muted)]" />}
+                    title="Your Watchlist Is Empty"
+                    subtitle="Tap the heart icon on any auction card to save it here for quick access."
+                    action={
+                      <Link
+                        to="/auctions"
+                        className="px-5 py-2.5 bg-[var(--primary)] hover:bg-[var(--primary-hover)] rounded-xl text-white no-underline font-bold text-sm inline-flex items-center gap-2 shadow-md shadow-[var(--primary)]/20"
+                      >
+                        Explore Auctions <ArrowRight className="w-4 h-4" />
+                      </Link>
+                    }
+                  />
                 ) : (
-                  <div style={{ display: 'grid', gap: '0.85rem' }}>
+                  <div className="grid gap-3">
                     {watchedAuctions.map(auction => (
-                      <div key={auction.id} style={{ display: 'grid', gridTemplateColumns: '60px 1fr auto', gap: '1rem', alignItems: 'center', padding: '1rem', background: 'rgba(31,41,55,0.5)', border: '1px solid rgba(55,65,81,0.5)', borderRadius: '0.875rem' }}>
-                        <div style={{ width: '60px', height: '60px', borderRadius: '0.6rem', overflow: 'hidden', background: 'rgba(55,65,81,0.5)' }}>
-                          {auction.image_url ? <img src={auction.image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Package style={{ color: '#6b7280', width: '1.5rem', height: '1.5rem' }} /></div>}
-                        </div>
-                        <div>
-                          <p style={{ margin: '0 0 0.25rem', color: '#e5e7eb', fontWeight: 700, fontSize: '0.9rem' }}>{auction.title}</p>
-                          <div style={{ display: 'flex', gap: '1rem', fontSize: '0.78rem', color: '#9ca3af', flexWrap: 'wrap' }}>
-                            <span>Current: <strong style={{ color: '#f3f4f6' }}>{fmt(auction.current_price)}</strong></span>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Clock style={{ width: '0.7rem', height: '0.7rem' }} />{timeLeft(auction.end_time)}</span>
+                      <div
+                        key={auction.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-[var(--elevated)]/50 border border-[var(--border)] rounded-xl"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <AuctionThumb src={auction.image_url} alt={auction.title} />
+                          <div className="min-w-0">
+                            <p className="m-0 mb-1 text-[var(--text-main)] font-bold text-sm truncate">
+                              {auction.title}
+                            </p>
+                            <div className="flex gap-3.5 text-xs text-[var(--text-muted)] flex-wrap">
+                              <span>
+                                Current: <strong className="text-[var(--text-main)]">{fmt(auction.current_price)}</strong>
+                              </span>
+                              <span className="flex items-center gap-1">
+                                <Clock className="w-3 h-3" /> {timeLeft(auction.end_time)}
+                              </span>
+                            </div>
                           </div>
                         </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.5rem' }}>
-                          <Link to={`/auction/${auction.id}`} style={{ padding: '0.35rem 0.85rem', background: 'rgba(99,102,241,0.15)', border: '1px solid rgba(99,102,241,0.3)', borderRadius: '0.5rem', color: '#a5b4fc', textDecoration: 'none', fontSize: '0.75rem', fontWeight: 600 }}>View</Link>
-                          <button onClick={() => toggleWatchlist(auction.id)} style={{ padding: '0.35rem 0.85rem', background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: '0.5rem', color: '#f87171', cursor: 'pointer', fontSize: '0.75rem', fontWeight: 600 }}>Remove</button>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Link
+                            to={`/auction/${auction.id}`}
+                            className="px-3.5 py-1.5 bg-[var(--primary)]/10 border border-[var(--primary)]/30 rounded-lg text-[var(--primary)] no-underline text-xs font-bold hover:bg-[var(--primary)]/20 transition-colors"
+                          >
+                            View
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => toggleWatchlist(auction.id)}
+                            className="px-3.5 py-1.5 bg-red-500/10 border border-red-500/25 rounded-lg text-red-400 cursor-pointer text-xs font-bold hover:bg-red-500/20 transition-colors"
+                          >
+                            Remove
+                          </button>
                         </div>
                       </div>
                     ))}
@@ -793,32 +1531,40 @@ export const ProfilePage: React.FC = () => {
             {/* ── SECURITY ─────────────────────────────────────────────── */}
             {activeTab === 'security' && (
               <div>
-                <Section title="Login & Authentication">
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
+                <Section title="Login & Authentication" subtitle="Connected sign-in methods for your account">
+                  <div className="grid gap-3">
                     {[
-                      { label: 'Password Login', desc: 'Sign in with email and password', status: 'Active', color: '#34d399' },
-                      { label: 'Google Login', desc: 'Sign in with your Google account', status: 'Supported', color: '#818cf8' },
-                      { label: 'Two-Factor Auth', desc: 'Add an extra layer of security', status: 'Not Available', color: '#6b7280' },
-                      { label: 'OTP Login', desc: 'One-time password via email', status: 'Not Available', color: '#6b7280' },
+                      { label: 'Password Login', desc: 'Sign in with email and password', status: 'Active', variant: 'success' as PillVariant },
+                      { label: 'Google Login', desc: 'Sign in with your Google account', status: 'Supported', variant: 'primary' as PillVariant },
+                      { label: 'Two-Factor Auth', desc: 'Add an extra layer of security', status: 'Not Available', variant: 'muted' as PillVariant },
+                      { label: 'OTP Login', desc: 'One-time password via email', status: 'Not Available', variant: 'muted' as PillVariant },
                     ].map(item => (
-                      <div key={item.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '1rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.75rem', border: '1px solid rgba(55,65,81,0.4)' }}>
+                      <div
+                        key={item.label}
+                        className="flex items-center justify-between gap-4 p-4 bg-[var(--elevated)]/40 rounded-xl border border-[var(--border)]"
+                      >
                         <div>
-                          <p style={{ margin: '0 0 0.2rem', color: '#e5e7eb', fontWeight: 600, fontSize: '0.875rem' }}>{item.label}</p>
-                          <p style={{ margin: 0, color: '#9ca3af', fontSize: '0.78rem' }}>{item.desc}</p>
+                          <p className="m-0 mb-0.5 text-[var(--text-main)] font-semibold text-sm">{item.label}</p>
+                          <p className="m-0 text-[var(--text-muted)] text-xs">{item.desc}</p>
                         </div>
-                        <Pill color={item.color}>{item.status}</Pill>
+                        <Pill variant={item.variant}>{item.status}</Pill>
                       </div>
                     ))}
                   </div>
                 </Section>
-                <Section title="Privacy Notice">
-                  <div style={{ display: 'grid', gap: '0.6rem', fontSize: '0.85rem', color: '#9ca3af', lineHeight: 1.6 }}>
+
+                <Section title="Privacy & Security">
+                  <div className="grid gap-2.5 text-xs text-[var(--text-muted)] leading-relaxed">
                     {[
                       '🔒 Your delivery addresses are private and never shown to other users.',
                       '📞 Phone numbers are masked in the UI and not included in public auction data.',
-                      '🛡️ JWT authentication tokens are stored only in your browser\'s localStorage.',
-                      '🚫 Your email is never exposed in bid listings — only your username is shown.',
-                    ].map((note, i) => <p key={i} style={{ margin: 0, padding: '0.6rem 0.8rem', background: 'rgba(31,41,55,0.4)', borderRadius: '0.5rem' }}>{note}</p>)}
+                      '🛡️ JWT authentication tokens are automatically refreshed and scoped to your session.',
+                      '🚫 Your email is never exposed in public bid listings — only your username is shown.',
+                    ].map((note, i) => (
+                      <p key={i} className="m-0 px-3.5 py-2.5 bg-[var(--elevated)]/40 border border-[var(--border)] rounded-xl">
+                        {note}
+                      </p>
+                    ))}
                   </div>
                 </Section>
               </div>
