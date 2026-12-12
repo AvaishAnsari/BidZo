@@ -6,7 +6,21 @@
  */
 
 import type { Auction } from '../types';
-import { authFetch, API_BASE_URL } from './api';
+import { authFetch, API_BASE_URL, API_ROOT_URL } from './api';
+
+export function resolveMediaUrl(url?: string | null): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/media/')) {
+    return `${API_ROOT_URL}${trimmed}`;
+  }
+  const localMediaMatch = trimmed.match(/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(\/media\/.+)$/);
+  if (localMediaMatch) {
+    return `${API_ROOT_URL}${localMediaMatch[1]}`;
+  }
+  return trimmed;
+}
 
 export interface BidRecord {
   id: number;
@@ -26,11 +40,14 @@ async function handleResponse(response: Response) {
 }
 
 function mapAuctionItem(item: any): Auction {
+  const imageUrl = resolveMediaUrl(item.image_url);
+  const rawImages: string[] = Array.isArray(item.images) ? item.images : [];
+  const resolvedImages = rawImages.map(resolveMediaUrl).filter(Boolean);
   return {
     id: item.id,
     title: item.title,
     description: item.description,
-    image_url: item.image_url || '',
+    image_url: imageUrl,
     start_price: Number(item.starting_price),
     current_price: Number(item.current_highest_bid > 0 ? item.current_highest_bid : item.starting_price),
     min_increment: 0,
@@ -43,7 +60,7 @@ function mapAuctionItem(item: any): Auction {
     bid_count: item.bids ? item.bids.length : 0,
     moderation_status: item.moderation_status,
     seller_name: item.seller_name || '',
-    images: item.images || (item.image_url ? [item.image_url] : []),
+    images: resolvedImages.length > 0 ? resolvedImages : (imageUrl ? [imageUrl] : []),
   } as Auction;
 }
 

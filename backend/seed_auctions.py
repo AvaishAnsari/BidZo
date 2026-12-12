@@ -113,7 +113,7 @@ def seed(force=False):
             "category": "Antiques",
             "starting_price": 850,
             "current_highest_bid": 900,
-            "image_url": "http://localhost:8000/media/auctions/french_antique_clock_1.jpg",
+            "image_url": "/media/auctions/french_antique_clock_1.jpg",
             "end_days": 6
         },
         {

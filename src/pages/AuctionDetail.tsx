@@ -77,9 +77,11 @@ export const AuctionDetail = () => {
 
   // ── Multi-image gallery state ──────────────────────────────────────────────
   const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setActiveImageIndex(0);
+    setFailedImages({});
   }, [auction?.id]);
 
   const auctionImages = (auction?.images && auction.images.length > 0)
@@ -331,15 +333,16 @@ export const AuctionDetail = () => {
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
             {/* Image Gallery */}
             <div className="rounded-2xl overflow-hidden border border-[var(--border)] mb-3 bg-[var(--surface)] aspect-[4/3] relative group">
-              {activeImage ? (
+              {activeImage && !failedImages[activeImage] ? (
                 <img
                   src={activeImage}
                   alt={auction.title}
+                  onError={() => setFailedImages(prev => ({ ...prev, [activeImage]: true }))}
                   className="w-full h-full object-cover block transition-all duration-300"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-[var(--text-muted)]">
-                  No Image
+                <div className="w-full h-full flex flex-col items-center justify-center text-[var(--text-muted)] gap-2">
+                  <span className="text-sm font-semibold">No Image Available</span>
                 </div>
               )}
 

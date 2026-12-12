@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Clock, TrendingUp } from 'lucide-react';
 import type { Auction } from '../types';
@@ -126,7 +126,13 @@ export const AuctionCard: React.FC<AuctionCardProps> = React.memo(({ auction }) 
     )
   );
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    setImgLoaded(false);
+    setImgError(false);
+  }, [auction.image_url]);
 
   return (
     <motion.div
@@ -136,7 +142,7 @@ export const AuctionCard: React.FC<AuctionCardProps> = React.memo(({ auction }) 
     >
       {/* Image */}
       <div className="relative w-full h-[220px] bg-[var(--elevated)] shrink-0 overflow-hidden">
-        {auction.image_url ? (
+        {auction.image_url && !imgError ? (
           <>
             {/* Skeleton while loading */}
             {!imgLoaded && (
@@ -148,17 +154,11 @@ export const AuctionCard: React.FC<AuctionCardProps> = React.memo(({ auction }) 
               onLoad={() => setImgLoaded(true)}
               className="w-full h-full object-cover block transition-transform duration-500 group-hover:scale-105"
               style={{ opacity: imgLoaded ? 1 : 0 }}
-              onError={e => {
-                e.currentTarget.style.display = 'none';
-                const fallback = e.currentTarget.nextElementSibling as HTMLElement | null;
-                if (fallback) fallback.style.display = 'flex';
+              onError={() => {
+                setImgError(true);
+                setImgLoaded(true);
               }}
             />
-            {/* Fallback shown when img fails */}
-            <div className="hidden w-full h-full items-center justify-center flex-col gap-2 bg-[var(--elevated)]">
-              <span className="text-4xl">🖼️</span>
-              <span className="text-[var(--text-muted)] text-xs">{auction.title}</span>
-            </div>
             {/* Gradient overlay for better contrast on badges */}
             <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg)]/80 via-transparent to-transparent pointer-events-none opacity-60" />
           </>
